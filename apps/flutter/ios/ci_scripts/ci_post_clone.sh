@@ -47,7 +47,7 @@ fi
 export HOMEBREW_NO_AUTO_UPDATE=1
 export HOMEBREW_NO_INSTALL_CLEANUP=1
 
-retry brew install zig@0.17 go
+retry brew install go
 
 # Match the GitHub release workflows and libtailscale's minimum Go version.
 # The installed go command downloads and runs this exact compiler as needed.
@@ -67,8 +67,7 @@ cd "$CI_PRIMARY_REPOSITORY_PATH/apps/flutter" # change working directory to the 
 # Install Flutter using git. rm -rf first so a retry after a partial clone starts
 # clean (git clone refuses a non-empty target).
 retry sh -c 'rm -rf "$HOME/flutter" && git clone https://github.com/flutter/flutter.git --depth 1 -b 3.50.1 "$HOME/flutter"'
-export PATH="/opt/homebrew/opt/zig/bin:$HOME/flutter/bin:$PATH"
-export LDFLAGS="-L/opt/homebrew/opt/zig/lib"
+export PATH="$HOME/flutter/bin:$PATH"
 
 # Install Flutter artifacts for iOS.
 retry flutter precache --ios
@@ -78,6 +77,21 @@ retry flutter pub get
 
 # Generate the Xcode build settings and SwiftPM packages for the archive.
 retry flutter build ios --config-only --no-codesign --release
+
+# Homebrew's versioned formula follows patch updates. Ghostty requires
+# 0.17.0 exactly, so install the verified arm64 toolchain where the archive's
+# Dart hook can find it even when Flutter filters the shell environment.
+zig_dir="$PWD/.dart_tool/motif-zig"
+mkdir -p "$zig_dir"
+zig_archive="$(mktemp)"
+trap 'rm -f "$zig_archive"' EXIT
+retry curl --fail --location --silent --show-error \
+  https://ziglang.org/download/0.17.0/zig-aarch64-macos-0.17.0.tar.xz \
+  --output "$zig_archive"
+printf '%s  %s\n' b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a "$zig_archive" \
+  | shasum -a 256 -c -
+tar -xJf "$zig_archive" -C "$zig_dir" --strip-components=1
+export ZIG="$zig_dir/zig"
 
 # Warm zig's global package cache for the ghostty native build. During
 # `xcodebuild archive`, the Flutter "Run Script" phase compiles libghostty-vt

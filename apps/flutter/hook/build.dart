@@ -19,11 +19,12 @@ bool _envFlagEnabled(String name) {
   return value == '1' || value == 'true' || value == 'yes';
 }
 
-/// Whether the Zig toolchain pinned by the vendored Ghostty is available.
-Future<bool> _hasSupportedZig() async {
+/// Resolve the Zig toolchain pinned by the vendored Ghostty.
+Future<String?> _findSupportedZig({String? cloudZig}) async {
   final override = Platform.environment['ZIG'];
   for (final candidate in [
     if (override != null && override.isNotEmpty) override,
+    if (cloudZig != null) cloudZig,
     _homebrewVersionedZig,
     _homebrewZig,
     'zig',
@@ -31,13 +32,13 @@ Future<bool> _hasSupportedZig() async {
     try {
       final result = await Process.run(candidate, ['version']);
       if (result.exitCode == 0 && result.stdout.toString().trim() == '0.17.0') {
-        return true;
+        return candidate;
       }
     } catch (_) {
       // Try the next candidate.
     }
   }
-  return false;
+  return null;
 }
 
 Future<bool> _hasCargo() async {
@@ -547,7 +548,11 @@ Future<void> _buildWindows(BuildInput input, BuildOutputBuilder output) async {
 
 /// iOS native build: wrap libghostty-vt's iOS archive slice into a bundled
 /// dylib and emit it as a dynamic native asset.
-Future<void> _buildIOS(BuildInput input, BuildOutputBuilder output) async {
+Future<void> _buildIOS(
+  BuildInput input,
+  BuildOutputBuilder output,
+  String zig,
+) async {
   final codeConfig = input.config.code;
   final iosSdk = codeConfig.iOS.targetSdk == IOSSdk.iPhoneSimulator
       ? 'iphonesimulator'
@@ -598,6 +603,7 @@ Future<void> _buildIOS(BuildInput input, BuildOutputBuilder output) async {
     '/usr/bin/env',
     args,
     workingDirectory: packageRoot,
+    environment: {'ZIG': zig},
   );
   await _forwardProcessOutput(process);
   if (await process.exitCode != 0) {
@@ -660,7 +666,12 @@ Future<void> main(List<String> args) async {
     final codeConfig = input.config.code;
     final targetOS = codeConfig.targetOS;
 
-    if (!await _hasSupportedZig()) {
+    final zig = await _findSupportedZig(
+      cloudZig: targetOS == OS.iOS
+          ? input.packageRoot.resolve('.dart_tool/motif-zig/zig').toFilePath()
+          : null,
+    );
+    if (zig == null) {
       throw StateError(
         'Zig 0.17.0 is required to build libghostty-vt. Expected `ZIG`, '
         '`zig` on PATH, or $_homebrewZig to resolve to Zig 0.17.0.',
@@ -668,7 +679,7 @@ Future<void> main(List<String> args) async {
     }
 
     if (targetOS == OS.iOS) {
-      await _buildIOS(input, output);
+      await _buildIOS(input, output, zig);
       return;
     }
     if (targetOS == OS.linux) {
