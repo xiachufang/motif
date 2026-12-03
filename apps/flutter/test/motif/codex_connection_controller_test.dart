@@ -104,7 +104,7 @@ void main() {
   );
 
   test(
-    'project/list sends typed pagination and decodes multi-root projects',
+    'project/list decodes projects with and without numeric positions',
     () async {
       late final _FakeWebSocket socket;
       final sent = <Map<String, Object?>>[];
@@ -128,6 +128,14 @@ void main() {
                   {'path': '/one'},
                   {'path': '/two'},
                 ],
+                'metadata': {},
+                'createdAt': 1,
+                'updatedAt': 2,
+              },
+              {
+                'id': 'legacy-project',
+                'name': 'Legacy Project',
+                'roots': [],
                 'metadata': {},
                 'position': 2,
                 'createdAt': 1,
@@ -165,7 +173,8 @@ void main() {
         'sortKey': 'position',
       });
       expect(response.nextCursor, 'next');
-      expect(response.data.single.roots.map((r) => r.path.value), [
+      expect(response.data.map((project) => project.position), [null, 2]);
+      expect(response.data.first.roots.map((r) => r.path.value), [
         '/one',
         '/two',
       ]);

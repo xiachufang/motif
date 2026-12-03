@@ -29676,7 +29676,7 @@ final class CodexProject implements CodexJsonEncodable {
     required this.id,
     required this.metadata,
     required this.name,
-    required this.position,
+    this.position,
     this.recencyAt,
     required this.roots,
     required this.updatedAt,
@@ -29686,7 +29686,7 @@ final class CodexProject implements CodexJsonEncodable {
   final String id;
   final Map<String, String> metadata;
   final String name;
-  final int position;
+  final int? position;
   final int? recencyAt;
   final List<CodexProjectRoot> roots;
   final int updatedAt;
@@ -29701,7 +29701,9 @@ final class CodexProject implements CodexJsonEncodable {
             MapEntry(key, CodexJson.asString(value, 'CodexProject.metadata{}')),
       ),
       name: CodexJson.asString(map['name'], 'CodexProject.name'),
-      position: CodexJson.asInt(map['position'], 'CodexProject.position'),
+      position: map.containsKey('position') && map['position'] != null
+          ? CodexJson.asInt(map['position'], 'CodexProject.position')
+          : null,
       recencyAt: map.containsKey('recencyAt') && map['recencyAt'] != null
           ? CodexJson.asInt(map['recencyAt'], 'CodexProject.recencyAt')
           : null,
@@ -29718,7 +29720,7 @@ final class CodexProject implements CodexJsonEncodable {
     'id': CodexJson.encode(id),
     'metadata': CodexJson.encode(metadata),
     'name': CodexJson.encode(name),
-    'position': CodexJson.encode(position),
+    if (position != null) 'position': CodexJson.encode(position),
     if (recencyAt != null) 'recencyAt': CodexJson.encode(recencyAt),
     'roots': CodexJson.encode(roots),
     'updatedAt': CodexJson.encode(updatedAt),

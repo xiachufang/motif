@@ -329,9 +329,11 @@ void main() {
   );
 
   test(
-    'loads project pages on demand and applies server assignment changes',
+    'keeps server project order across pages and applies assignment changes',
     () async {
-      final assigned = thread('assigned', projectId: 'second');
+      const firstProjectId = 'z-project';
+      const secondProjectId = 'a-project';
+      final assigned = thread('assigned', projectId: secondProjectId);
       final unassigned = thread('unassigned', projectId: null);
       final client = FakeCodexClient(
         pages: {
@@ -339,11 +341,11 @@ void main() {
         },
         projectPages: {
           null: CodexProjectListResponse(
-            data: [testProject(id: 'first')],
+            data: [testProject(id: firstProjectId, position: null)],
             nextCursor: 'page2',
           ),
           'page2': CodexProjectListResponse(
-            data: [testProject(id: 'second', position: 1)],
+            data: [testProject(id: secondProjectId, position: null)],
           ),
         },
       );
@@ -354,8 +356,8 @@ void main() {
       await state.loadMoreProjects();
       expect(client.projectListParams.map((p) => p.cursor), [null, 'page2']);
       expect(state.catalog.projects.map((g) => g.project.id), [
-        'first',
-        'second',
+        firstProjectId,
+        secondProjectId,
       ]);
       expect(state.catalog.projects.last.threads.single.id, 'assigned');
       expect(state.catalog.projectlessThreads.single.id, 'unassigned');
@@ -364,13 +366,13 @@ void main() {
         const CodexThreadProjectUpdatedNotification2(
           params: CodexThreadProjectUpdatedNotification(
             threadId: 'assigned',
-            projectId: 'first',
+            projectId: firstProjectId,
           ),
         ),
       );
       await Future<void>.delayed(Duration.zero);
       expect(state.catalog.projects.first.threads.single.id, 'assigned');
-      expect(state.selectedThread?.projectId, 'first');
+      expect(state.selectedThread?.projectId, firstProjectId);
       client.emit(
         const CodexThreadProjectUpdatedNotification2(
           params: CodexThreadProjectUpdatedNotification(
@@ -3358,7 +3360,7 @@ Future<void> waitFor(bool Function() condition) async {
 
 CodexProject testProject({
   String id = 'motif',
-  int position = 0,
+  int? position = 0,
   String name = 'Motif',
 }) => CodexProject(
   id: id,

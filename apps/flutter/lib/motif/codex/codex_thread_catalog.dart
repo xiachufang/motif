@@ -55,11 +55,14 @@ CodexCatalogSnapshot buildCodexCatalog(
       if (!thread.ephemeral) thread.id: thread,
   };
   final threads = unique.values.toList()..sort(compareCodexThreadsByRecency);
-  final orderedProjects = projects.toList()
-    ..sort((a, b) {
-      final position = a.position.compareTo(b.position);
+  final orderedProjects = projects.toList();
+  // Use the order of the project/list pages when positions are unavailable.
+  if (orderedProjects.every((project) => project.position != null)) {
+    orderedProjects.sort((a, b) {
+      final position = a.position!.compareTo(b.position!);
       return position != 0 ? position : a.id.compareTo(b.id);
     });
+  }
   final byProject = {
     for (final project in orderedProjects) project.id: project,
   };

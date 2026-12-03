@@ -339,6 +339,8 @@ final class _Generator {
       }
       required.addAll(commonRequired);
     }
+    // Newer app servers return projects in order without a numeric position.
+    if (name == 'CodexProject') required.remove('position');
     final fields = <_Field>[];
     // thread/list distinguishes an omitted project filter from explicit null.
     final hasProjectFilter = name == 'CodexThreadListParams';
