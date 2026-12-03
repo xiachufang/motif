@@ -24,7 +24,7 @@ Future<String?> _findSupportedZig({String? cloudZig}) async {
   final override = Platform.environment['ZIG'];
   for (final candidate in [
     if (override != null && override.isNotEmpty) override,
-    if (cloudZig != null) cloudZig,
+    ?cloudZig,
     _homebrewVersionedZig,
     _homebrewZig,
     'zig',
