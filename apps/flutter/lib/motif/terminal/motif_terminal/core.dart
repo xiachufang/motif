@@ -190,8 +190,7 @@ extension _MotifTerminalCore on _MotifTerminalViewState {
         x: -1,
         y: -1,
         widthCells: 1,
-        style: GhosttyRenderStateCursorVisualStyle
-            .GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BLOCK,
+        style: GhosttyCursorStyle.GHOSTTY_CURSOR_STYLE_BLOCK,
       );
     }
     final cursorSpan = snapshot.cursorCellSpan;
@@ -201,9 +200,7 @@ extension _MotifTerminalCore on _MotifTerminalViewState {
       x: cursorSpan.col,
       y: snapshot.cursorY,
       widthCells: cursorSpan.widthCells,
-      style: GhosttyRenderStateCursorVisualStyle.fromValue(
-        snapshot.cursorStyle,
-      ),
+      style: GhosttyCursorStyle.fromValue(snapshot.cursorStyle),
     );
   }
 

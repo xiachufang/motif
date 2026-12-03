@@ -263,8 +263,8 @@ if [[ "$TARGET_OS" == "android" ]]; then
   echo "[native] Building libghostty-vt.so for $ztriple (NDK=${ANDROID_NDK_HOME:-<unset>})"
   "$GHOSTTY_BUILD" --source "$PROJECT_DIR/ghostty" -- \
     -Demit-lib-vt=true -Dtarget="$ztriple" -Doptimize="$GHOSTTY_OPTIMIZE"
-  so_src="$(ls -t "$PROJECT_DIR/ghostty/zig-out/lib"/libghostty-vt.so.*.*.* 2>/dev/null | head -n1)"
-  if [[ -z "$so_src" || ! -f "$so_src" ]]; then
+  so_src="$PROJECT_DIR/ghostty/zig-out/lib/libghostty-vt.so"
+  if [[ ! -f "$so_src" ]]; then
     echo "error: missing libghostty-vt.so for $ztriple" >&2; exit 1
   fi
   cp -f "$so_src" "$OUT_DIR/libghostty-vt.so"
@@ -306,8 +306,8 @@ if [[ "$TARGET_OS" == "linux" ]]; then
   echo "[native] Building libghostty-vt.so for $ztriple"
   "$GHOSTTY_BUILD" --source "$PROJECT_DIR/ghostty" -- \
     -Demit-lib-vt=true -Dtarget="$ztriple" -Doptimize="$GHOSTTY_OPTIMIZE"
-  so_src="$(ls -t "$PROJECT_DIR/ghostty/zig-out/lib"/libghostty-vt.so.*.*.* 2>/dev/null | head -n1)"
-  if [[ -z "$so_src" || ! -f "$so_src" ]]; then
+  so_src="$PROJECT_DIR/ghostty/zig-out/lib/libghostty-vt.so"
+  if [[ ! -f "$so_src" ]]; then
     echo "error: missing libghostty-vt.so for $ztriple" >&2; exit 1
   fi
   cp -f "$so_src" "$OUT_DIR/libghostty-vt.so"
@@ -392,8 +392,9 @@ echo "[native] Building libghostty-vt via zig (target=$ghostty_target, optimize=
   -Demit-lib-vt=true -Dtarget="$ghostty_target" -Doptimize="$GHOSTTY_OPTIMIZE"
 
 ghostty_lib_dir="$PROJECT_DIR/ghostty/zig-out/lib"
-ghostty_versioned_name="$(basename "$(ls -t "$ghostty_lib_dir"/libghostty-vt.*.*.*.dylib 2>/dev/null | head -n1)")"
-if [[ -z "$ghostty_versioned_name" ]]; then
+ghostty_soname="$(readlink "$ghostty_lib_dir/libghostty-vt.dylib")"
+ghostty_versioned_name="$(readlink "$ghostty_lib_dir/$ghostty_soname")"
+if [[ ! -f "$ghostty_lib_dir/$ghostty_versioned_name" ]]; then
   echo "error: could not locate versioned libghostty-vt dylib under $ghostty_lib_dir" >&2
   exit 1
 fi
@@ -402,7 +403,7 @@ ghostty_versioned="$ghostty_lib_dir/$ghostty_versioned_name"
 
 cp -f "$ghostty_versioned" "$OUT_DIR/$ghostty_versioned_name"
 cp -f "$ghostty_versioned" "$OUT_DIR/libghostty-vt.dylib"
-ln -sf libghostty-vt.dylib "$OUT_DIR/libghostty-vt.0.dylib"
+ln -sf libghostty-vt.dylib "$OUT_DIR/$ghostty_soname"
 
 if [[ -n "$FRAMEWORKS_DEST" ]]; then
   echo "[native] Syncing dylibs to app Frameworks: $FRAMEWORKS_DEST"
@@ -410,7 +411,7 @@ if [[ -n "$FRAMEWORKS_DEST" ]]; then
 
   cp -f "$OUT_DIR/$ghostty_versioned_name" "$FRAMEWORKS_DEST/$ghostty_versioned_name"
   cp -f "$OUT_DIR/libghostty-vt.dylib" "$FRAMEWORKS_DEST/libghostty-vt.dylib"
-  ln -sf libghostty-vt.dylib "$FRAMEWORKS_DEST/libghostty-vt.0.dylib"
+  ln -sf libghostty-vt.dylib "$FRAMEWORKS_DEST/$ghostty_soname"
 fi
 
 echo "[native] Built artifacts:"

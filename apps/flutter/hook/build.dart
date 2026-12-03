@@ -90,15 +90,17 @@ void _addMotifEmbedSourceDependencies(
   }
 }
 
-/// Make patch/script changes invalidate Flutter's cached native asset build.
-void _addGhosttyPatchDependencies(BuildInput input, BuildOutputBuilder output) {
+/// Invalidate cached native assets when the Ghostty version or patches change.
+void _addGhosttyBuildDependencies(BuildInput input, BuildOutputBuilder output) {
   final workspace = Directory.fromUri(input.packageRoot.resolve('../../'));
   for (final relative in [
     'scripts/build_ghostty.sh',
     'scripts/apply_ghostty_patches.sh',
+    'apps/flutter/ghostty/include/ghostty/vt/version.h',
+    'apps/flutter/ghostty/build.zig.zon',
   ]) {
-    final script = File.fromUri(workspace.uri.resolve(relative));
-    if (script.existsSync()) output.dependencies.add(script.uri);
+    final file = File.fromUri(workspace.uri.resolve(relative));
+    if (file.existsSync()) output.dependencies.add(file.uri);
   }
 
   final patches = Directory.fromUri(workspace.uri.resolve('patches/ghostty/'));
@@ -653,7 +655,7 @@ Future<void> main(List<String> args) async {
       return;
     }
 
-    _addGhosttyPatchDependencies(input, output);
+    _addGhosttyBuildDependencies(input, output);
 
     final codeConfig = input.config.code;
     final targetOS = codeConfig.targetOS;

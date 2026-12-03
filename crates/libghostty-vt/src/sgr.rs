@@ -1,40 +1,51 @@
-//! Handling SGR (Select Graphic Rendition) escape sequences.
+//! Parse SGR sequences into text attributes.
+//!
+//! The SGR parser turns the parameters of a Select Graphic Rendition sequence
+//! into text attributes, one at a time.
+//!
+//! SGR is how programs set bold, italic, underline and colors. In `ESC[1;31m`,
+//! `1;31` is the attribute list. A terminal parses these by itself, so you only
+//! need this for SGR sequences outside of one. It accepts semicolons and colons,
+//! even mixed. Colors come back as [color](crate::color) types.
+//!
+//! To read the styles of a terminal's cells, see the [Style](crate::style) module.
+//!
+//! # Example
+//!
+//! ```rust
+//! use libghostty_vt::{error::Error, sgr};
+//!
+//! fn basic_example() -> Result<(), Error> {
+//!     // Create parser
+//!     let mut parser = sgr::Parser::new()?;
+//!
+//!     // Parse "bold, red foreground" sequence: ESC[1;31m
+//!     parser.set_params(&[1, 31], None)?;
+//!
+//!     // Iterate through attributes
+//!     while let Some(attr) = parser.next()? {
+//!         match attr {
+//!             sgr::Attribute::Bold => println!("Bold enabled"),
+//!             sgr::Attribute::Fg8(color) => println!("Foreground color: {color:?}"),
+//!             _ => {}
+//!         }
+//!     }
+//!     Ok(())
+//! }
+//! ```
 
 use crate::{
     alloc::{Allocator, Object},
+    color::{PaletteIndex, Rgb},
     error::{Error, Result, from_result},
     ffi,
-    style::{PaletteIndex, RgbColor, Underline},
+    style::Underline,
 };
 
-/// SGR (Select Graphic Rendition) attribute parser.
+/// Opaque handle to an SGR parser instance.
 ///
-/// SGR sequences are the syntax used to set styling attributes such as bold,
-/// italic, underline, and colors for text in terminal emulators. For example,
-/// you may be familiar with sequences like `ESC[1;31m`. The 1;31 is the SGR
-/// attribute list.
-///
-/// The parser processes SGR parameters from CSI sequences (e.g., `ESC[1;31m`)
-/// and returns individual text attributes like bold, italic, colors, etc. It
-/// supports both semicolon (`;`) and colon (`:`) separators, possibly mixed,
-/// and handles various color formats including 8-color, 16-color, 256-color,
-/// X11 named colors, and RGB in multiple formats.
-///
-/// # Example
-/// ```rust
-/// use libghostty_vt::sgr::{Parser, Attribute};
-///
-/// let mut parser = Parser::new().unwrap();
-/// parser.set_params(&[1, 31], None).unwrap();
-///
-/// while let Some(attr) = parser.next().unwrap() {
-///     match attr {
-///         Attribute::Bold => println!("Bold enabled"),
-///         Attribute::Fg8(color) => println!("Foreground color: {color:?}"),
-///         _ => {},
-///     }
-/// }
-/// ```
+/// This handle represents an SGR (Select Graphic Rendition) parser that can be
+/// used to parse SGR sequences and extract individual text attributes.
 #[derive(Debug)]
 pub struct Parser<'alloc>(Object<'alloc, ffi::SgrParserImpl>);
 
@@ -47,14 +58,17 @@ impl<'alloc> Parser<'alloc> {
 
     /// Create a new SGR parser with a custom allocator.
     ///
-    /// See the [crate-level documentation](crate#memory-management-and-lifetimes)
-    /// regarding custom memory management and lifetimes.
-    pub fn new_with_alloc<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
+    /// See [Memory] regarding custom memory management and lifetimes.
+    ///
+    #[doc = crate::book_ref!("Memory", "memory")]
+    pub fn new_in<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
         // SAFETY: Borrow checking should forbid invalid allocators
         unsafe { Self::new_inner(alloc.to_raw()) }
     }
 
     unsafe fn new_inner(alloc: *const ffi::Allocator) -> Result<Self> {
+        crate::sys::GATE.freeze();
+
         let mut raw: ffi::SgrParser = std::ptr::null_mut();
         let result = unsafe { ffi::ghostty_sgr_new(alloc, &raw mut raw) };
         from_result(result)?;
@@ -63,31 +77,31 @@ impl<'alloc> Parser<'alloc> {
 
     /// Set SGR parameters for parsing.
     ///
-    /// Parameters are the numeric values from a CSI SGR sequence (e.g., for `ESC[1;31m`, params
-    /// would be `[1, 31]`).
+    /// Parameters are the numeric values from a CSI SGR sequence (e.g., for
+    /// `ESC[1;31m`, params would be `[1, 31]`).
     ///
-    /// The `separators` slice optionally specifies the separator type for each parameter position.
-    /// Each byte should be either `b';'` for semicolon or `b':'` for colon.
-    /// This is needed for certain color formats that use colon separators (e.g., `ESC[4:3m`
-    /// for curly underline). Any invalid separator values are treated as semicolons.
+    /// The `separators` slice optionally specifies the separator type for each
+    /// parameter position. Each byte should be either `b';'` for semicolon or
+    /// `b':'` for colon. This is needed for certain color formats that use
+    /// colon separators (e.g., `ESC[4:3m` for curly underline). Any invalid
+    /// separator values are treated as semicolons.
     ///
-    /// If `separators` is `None`, all parameters are assumed to be semicolon-separated.
+    /// If `separators` is `None`, all parameters are assumed to be
+    /// semicolon-separated.
     ///
-    /// After calling this function, the parser is automatically reset and ready to iterate from
-    /// the beginning.
+    /// After calling this function, the parser is automatically reset and ready
+    /// to iterate from the beginning.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// **Panics** if `separators` is not `None` and is not the same length as `params`.
+    /// Returns `Err(Error::InvalidValue)` if `separators` is not `None` and is
+    /// not the same length as `params`.
     pub fn set_params(&mut self, params: &[u16], separators: Option<&[u8]>) -> Result<()> {
+        crate::sys::GATE.freeze();
+
         let sep = match separators {
-            Some(seps) => {
-                assert!(
-                    seps.len() == params.len(),
-                    "separators length must equal params length"
-                );
-                seps.as_ptr().cast()
-            }
+            Some(seps) if seps.len() != params.len() => return Err(Error::InvalidValue),
+            Some(seps) => seps.as_ptr().cast(),
             None => std::ptr::null(),
         };
         let result = unsafe {
@@ -101,20 +115,25 @@ impl<'alloc> Parser<'alloc> {
     /// Parses and returns the next attribute from the parameter list.
     /// Call this function repeatedly until it returns `None` to process all
     /// attributes in the sequence.
-    ///
-    /// This cannot be expressed as a regular iterator since the returned
-    /// attribute borrows memory from the parser directly.
     #[expect(
         clippy::should_implement_trait,
         reason = "lending `next` cannot implement trait"
     )]
     pub fn next(&mut self) -> Result<Option<Attribute<'_>>> {
+        crate::sys::GATE.freeze();
+
         let mut raw_attr = ffi::SgrAttribute::default();
         let has_next = unsafe { ffi::ghostty_sgr_next(self.0.as_raw(), &raw mut raw_attr) };
         if has_next {
             // This shouldn't really *ever* fail, so the fact it failed
             // suggests we should stop anyways.
-            Ok(Some(Attribute::from_raw(raw_attr)?))
+            //
+            // SAFETY: `raw_attr` was just filled in by libghostty. Any
+            // slices in it point into the parser's parameter list, which
+            // stays put until the next mutating call. The returned attribute
+            // borrows `self` mutably, so no such call can happen while it
+            // lives.
+            Ok(Some(unsafe { Attribute::from_raw(raw_attr) }?))
         } else {
             Ok(None)
         }
@@ -126,12 +145,14 @@ impl<'alloc> Parser<'alloc> {
     /// After calling this, [`Parser::next`] will start from the beginning of the
     /// parameter list again.
     pub fn reset(&mut self) {
+        crate::sys::GATE.freeze();
         unsafe { ffi::ghostty_sgr_reset(self.0.as_raw()) }
     }
 }
 
 impl Drop for Parser<'_> {
     fn drop(&mut self) {
+        crate::sys::GATE.freeze();
         unsafe { ffi::ghostty_sgr_free(self.0.as_raw()) }
     }
 }
@@ -149,7 +170,7 @@ pub enum Attribute<'p> {
     ResetItalic,
     Faint,
     Underline(Underline),
-    UnderlineColor(RgbColor),
+    UnderlineColor(Rgb),
     UnderlineColor256(PaletteIndex),
     ResetUnderlineColor,
     Overline,
@@ -162,8 +183,8 @@ pub enum Attribute<'p> {
     ResetInvisible,
     Strikethrough,
     ResetStrikethrough,
-    DirectColorFg(RgbColor),
-    DirectColorBg(RgbColor),
+    DirectColorFg(Rgb),
+    DirectColorBg(Rgb),
     Bg8(PaletteIndex),
     Fg8(PaletteIndex),
     ResetFg,
@@ -176,10 +197,17 @@ pub enum Attribute<'p> {
 
 impl Attribute<'_> {
     /// This should never return None, but just to be safe.
-    fn from_raw(value: ffi::SgrAttribute) -> Result<Self> {
+    ///
+    /// # Safety
+    ///
+    /// `value` must come from libghostty, and the chosen lifetime must not
+    /// outlive the parser state it borrows from (see [`Unknown::from_raw`]).
+    unsafe fn from_raw(value: ffi::SgrAttribute) -> Result<Self> {
         Ok(match value.tag {
             0 => Self::Unset,
-            1 => Self::Unknown(unsafe { value.value.unknown }.into()),
+            // SAFETY: Tag 1 means `unknown` is the active union member, and
+            // its slices are valid for as long as our caller says.
+            1 => Self::Unknown(unsafe { Unknown::from_raw(value.value.unknown) }),
             2 => Self::Bold,
             3 => Self::ResetBold,
             4 => Self::Italic,
@@ -187,7 +215,7 @@ impl Attribute<'_> {
             6 => Self::Faint,
             7 => Self::Underline(
                 Underline::try_from(unsafe { value.value.underline })
-                    .map_err(|_| Error::InvalidValue)?,
+                    .map_err(|_| Error::Unsupported)?,
             ),
             8 => Self::UnderlineColor(unsafe { value.value.underline_color }.into()),
             9 => Self::UnderlineColor256(PaletteIndex(unsafe { value.value.underline_color_256 })),
@@ -212,12 +240,15 @@ impl Attribute<'_> {
             28 => Self::BrightFg8(PaletteIndex(unsafe { value.value.bright_fg_8 })),
             29 => Self::Bg256(PaletteIndex(unsafe { value.value.bg_256 })),
             30 => Self::Fg256(PaletteIndex(unsafe { value.value.fg_256 })),
-            _ => return Err(Error::InvalidValue),
+            _ => return Err(Error::Unsupported),
         })
     }
 }
 
 /// Unknown SGR attribute data.
+///
+/// Contains the full parameter list and the partial list where parsing
+/// encountered an unknown or invalid sequence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unknown<'p> {
     /// Full parameter list.
@@ -226,14 +257,15 @@ pub struct Unknown<'p> {
     pub partial: &'p [u16],
 }
 
-impl From<ffi::SgrUnknown> for Unknown<'_> {
-    fn from(value: ffi::SgrUnknown) -> Self {
-        // SAFETY: We trust libghostty to give us two valid slices
-        // of u16s that last at least as long as the current iteration,
-        // which is guaranteed by Rust's mutation XOR sharability property
-        // (e.g. one cannot reset the parser when this object still
-        // borrows the parser mutably).
+impl Unknown<'_> {
+    /// # Safety
+    ///
+    /// Both pointer/length pairs must describe valid `u16` slices
+    /// that stay alive and unmodified for the chosen lifetime.
+    unsafe fn from_raw(value: ffi::SgrUnknown) -> Self {
+        // SAFETY: Upheld by caller.
         let full = unsafe { std::slice::from_raw_parts(value.full_ptr, value.full_len) };
+        // SAFETY: Ditto.
         let partial = unsafe { std::slice::from_raw_parts(value.partial_ptr, value.partial_len) };
         Self { full, partial }
     }

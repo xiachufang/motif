@@ -44,6 +44,7 @@ class TerminalState {
   int _restoreSnapshotPreludeMatchLength = 0;
   Pointer<Uint8> _keyTextBuf = calloc<Uint8>(64);
   int _keyTextBufCapacity = 64;
+  final Pointer<GhosttyString> _keyText = calloc<GhosttyString>();
   Pointer<Uint8> _pasteInputBuf = calloc<Uint8>(4096);
   int _pasteInputCapacity = 4096;
   Pointer<Uint8> _pasteOutputBuf = calloc<Uint8>(4096 + 12);
@@ -51,6 +52,8 @@ class TerminalState {
   final Pointer<GhosttyTerminalModeConfig> _pasteModeConfigPtr =
       calloc<GhosttyTerminalModeConfig>();
   final Pointer<Uint32> _graphemeBuf = calloc<Uint32>(32);
+  final Pointer<GhosttyCodepointBuffer> _graphemeOutput =
+      calloc<GhosttyCodepointBuffer>();
   final Pointer<Uint32> _graphemeLen = calloc<Uint32>();
   final Pointer<Int32> _dirtyPtr = calloc<Int32>();
   final Pointer<Bool> _rowDirtyPtr = calloc<Bool>();
@@ -119,21 +122,21 @@ class TerminalState {
     _terminal = termPtr.value;
     calloc.free(termPtr);
 
-    // New Ghostty releases expose independent byte and physical-line limits.
-    // Remove the constructor's conservative byte default so it cannot prune
-    // first, then retain approximately 10,000 physical scrollback lines.
-    final scrollbackLines = calloc<Size>()..value = 10000;
+    // Passing SIZE_MAX disables the byte limit. NULL would restore the
+    // default byte limit, which can prune before the physical-line limit.
+    final scrollbackLimit = calloc<Size>()..value = -1;
     final byteLimitResult = ghostty_terminal_set(
       _terminal,
       GhosttyTerminalOption.GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
-      nullptr,
+      scrollbackLimit.cast(),
     );
+    scrollbackLimit.value = 10000;
     final lineLimitResult = ghostty_terminal_set(
       _terminal,
       GhosttyTerminalOption.GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES,
-      scrollbackLines.cast(),
+      scrollbackLimit.cast(),
     );
-    calloc.free(scrollbackLines);
+    calloc.free(scrollbackLimit);
     if (byteLimitResult != GhosttyResult.GHOSTTY_SUCCESS ||
         lineLimitResult != GhosttyResult.GHOSTTY_SUCCESS) {
       ghostty_terminal_free(_terminal);
@@ -178,7 +181,7 @@ class TerminalState {
       ..below = 1;
     final verticalOverscanResult = ghostty_render_state_set(
       _renderState,
-      GhosttyRenderStateOption.GHOSTTY_RENDER_STATE_OPTION_OVERSCAN,
+      GhosttyRenderStateOption.GHOSTTY_RENDER_STATE_OPT_OVERSCAN,
       verticalOverscan.cast(),
     );
     calloc.free(verticalOverscan);
@@ -393,10 +396,12 @@ class TerminalState {
     calloc.free(_keyLen);
     calloc.free(_feedBuf);
     calloc.free(_keyTextBuf);
+    calloc.free(_keyText);
     calloc.free(_pasteInputBuf);
     calloc.free(_pasteOutputBuf);
     calloc.free(_pasteModeConfigPtr);
     calloc.free(_graphemeBuf);
+    calloc.free(_graphemeOutput);
     calloc.free(_graphemeLen);
     calloc.free(_dirtyPtr);
     calloc.free(_rowDirtyPtr);
@@ -495,7 +500,7 @@ class TerminalState {
     _dirtyPtr.value = dirty.value;
     ghostty_render_state_set(
       _renderState,
-      GhosttyRenderStateOption.GHOSTTY_RENDER_STATE_OPTION_DIRTY,
+      GhosttyRenderStateOption.GHOSTTY_RENDER_STATE_OPT_DIRTY,
       _dirtyPtr.cast(),
     );
   }
@@ -557,7 +562,7 @@ class TerminalState {
     _rowDirtyValuePtr.value = dirty;
     ghostty_render_state_row_set(
       _rowIteratorPtr.value,
-      GhosttyRenderStateRowOption.GHOSTTY_RENDER_STATE_ROW_OPTION_DIRTY,
+      GhosttyRenderStateRowOption.GHOSTTY_RENDER_STATE_ROW_OPT_DIRTY,
       _rowDirtyValuePtr.cast(),
     );
   }
@@ -574,25 +579,10 @@ class TerminalState {
     return ghostty_render_state_row_cells_next(_rowCellsPtr.value);
   }
 
-  GhosttyStyle getCellStyle() {
-    final style = calloc<GhosttyStyle>();
-    style.ref.size = sizeOf<GhosttyStyle>();
-    ghostty_render_state_row_cells_get(
-      _rowCellsPtr.value,
-      GhosttyRenderStateRowCellsData.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE,
-      style.cast(),
-    );
-    final result = style.ref;
-    calloc.free(style);
-    return result;
-  }
+  GhosttyStyle getCellStyle() => cellStyle;
 
   // Pre-allocated style for reuse
-  late final Pointer<GhosttyStyle> _stylePtr = () {
-    final p = calloc<GhosttyStyle>();
-    p.ref.size = sizeOf<GhosttyStyle>();
-    return p;
-  }();
+  late final Pointer<GhosttyStyle> _stylePtr = calloc<GhosttyStyle>();
 
   GhosttyStyle get cellStyle {
     ghostty_render_state_row_cells_get(
@@ -634,18 +624,19 @@ class TerminalState {
   }
 
   String getCellGrapheme(int len) {
-    if (len == 0) return '';
+    if (len <= 0) return '';
+    _graphemeOutput.ref
+      ..ptr = _graphemeBuf
+      ..cap = 32
+      ..len = 0;
     ghostty_render_state_row_cells_get(
       _rowCellsPtr.value,
       GhosttyRenderStateRowCellsData
           .GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF,
-      _graphemeBuf.cast(),
+      _graphemeOutput.cast(),
     );
-    final codepoints = <int>[];
-    for (var i = 0; i < len; i++) {
-      codepoints.add(_graphemeBuf[i]);
-    }
-    return String.fromCharCodes(codepoints);
+    final written = _graphemeOutput.ref.len.clamp(0, len.clamp(0, 32));
+    return String.fromCharCodes(_graphemeBuf.asTypedList(written));
   }
 
   void resize(int newCols, int newRows, int cellWidthPx, int cellHeightPx) {
@@ -700,13 +691,13 @@ class TerminalState {
     return _cursorYPtr.value;
   }
 
-  GhosttyRenderStateCursorVisualStyle get cursorStyle {
+  GhosttyCursorStyle get cursorStyle {
     ghostty_render_state_get(
       _renderState,
       GhosttyRenderStateData.GHOSTTY_RENDER_STATE_DATA_CURSOR_VISUAL_STYLE,
       _cursorStylePtr.cast(),
     );
-    return GhosttyRenderStateCursorVisualStyle.fromValue(_cursorStylePtr.value);
+    return GhosttyCursorStyle.fromValue(_cursorStylePtr.value);
   }
 
   bool get mouseTrackingActive {
@@ -901,7 +892,6 @@ class TerminalState {
     final opts = calloc<GhosttyTerminalSelectWordOptions>();
     final selection = calloc<GhosttySelection>();
     try {
-      ref.ref.size = sizeOf<GhosttyGridRef>();
       if (!_gridRefForPoint(
         GhosttyPointTag.GHOSTTY_POINT_TAG_SCREEN,
         screenPoint,
@@ -916,7 +906,6 @@ class TerminalState {
       opts.ref.boundary_codepoints = nullptr;
       opts.ref.boundary_codepoints_len = 0;
 
-      selection.ref.size = sizeOf<GhosttySelection>();
       final result = ghostty_terminal_select_word(_terminal, opts, selection);
       if (result != GhosttyResult.GHOSTTY_SUCCESS) {
         clearTrackedSelection();
@@ -967,21 +956,33 @@ class TerminalState {
   String? formatTrackedSelection() {
     final selection = _snapshotTrackedSelection();
     if (selection == null) return null;
-    final options = calloc<GhosttyTerminalSelectionFormatOptions>();
+    final formatter = calloc<GhosttyFormatter>();
+    final unwrap = calloc<Bool>()..value = true;
     final outPtr = calloc<Pointer<Uint8>>();
     final outLen = calloc<Size>();
     try {
-      options.ref.size = sizeOf<GhosttyTerminalSelectionFormatOptions>();
-      options.ref.emitAsInt =
-          GhosttyFormatterFormat.GHOSTTY_FORMATTER_FORMAT_PLAIN.value;
-      options.ref.unwrap = true;
-      options.ref.trim = true;
-      options.ref.selection = selection;
-
-      final result = ghostty_terminal_selection_format_alloc(
-        _terminal,
+      final created = ghostty_formatter_terminal_new(
         nullptr,
-        options.ref,
+        formatter,
+        _terminal,
+      );
+      if (created != GhosttyResult.GHOSTTY_SUCCESS) return null;
+      final selected = ghostty_formatter_set(
+        formatter.value,
+        GhosttyFormatterOption.GHOSTTY_FORMATTER_OPT_SELECTION,
+        selection.cast(),
+      );
+      if (selected != GhosttyResult.GHOSTTY_SUCCESS) return null;
+      final configured = ghostty_formatter_set(
+        formatter.value,
+        GhosttyFormatterOption.GHOSTTY_FORMATTER_OPT_UNWRAP,
+        unwrap.cast(),
+      );
+      if (configured != GhosttyResult.GHOSTTY_SUCCESS) return null;
+
+      final result = ghostty_formatter_format_alloc(
+        formatter.value,
+        nullptr,
         outPtr,
         outLen,
       );
@@ -995,7 +996,9 @@ class TerminalState {
       }
       calloc.free(outLen);
       calloc.free(outPtr);
-      calloc.free(options);
+      calloc.free(unwrap);
+      ghostty_formatter_free(formatter.value);
+      calloc.free(formatter);
       calloc.free(selection);
     }
   }
@@ -1053,9 +1056,6 @@ class TerminalState {
     final startRef = calloc<GhosttyGridRef>();
     final endRef = calloc<GhosttyGridRef>();
     try {
-      selection.ref.size = sizeOf<GhosttySelection>();
-      startRef.ref.size = sizeOf<GhosttyGridRef>();
-      endRef.ref.size = sizeOf<GhosttyGridRef>();
       final startResult = ghostty_tracked_grid_ref_snapshot(start, startRef);
       final endResult = ghostty_tracked_grid_ref_snapshot(end, endRef);
       if (startResult != GhosttyResult.GHOSTTY_SUCCESS ||
@@ -1141,7 +1141,6 @@ class TerminalState {
   ) {
     final pointPtr = calloc<GhosttyPoint>();
     try {
-      outRef.ref.size = sizeOf<GhosttyGridRef>();
       _setPoint(pointPtr.ref, tag, point);
       final result = ghostty_terminal_grid_ref(_terminal, pointPtr.ref, outRef);
       return result == GhosttyResult.GHOSTTY_SUCCESS;
@@ -1200,7 +1199,6 @@ class TerminalState {
   }
 
   void _copyGridRef(GhosttyGridRef target, GhosttyGridRef source) {
-    target.size = sizeOf<GhosttyGridRef>();
     target.node = source.node;
     target.x = source.x;
     target.y = source.y;
@@ -1214,12 +1212,15 @@ class TerminalState {
     String? text, {
     int unshiftedCodepoint = 0,
   }) {
-    ghostty_key_encoder_setopt_from_terminal(_keyEncoder, _terminal);
+    ghostty_key_encoder_set_from_terminal(_keyEncoder, _terminal);
     ghostty_key_event_set_key(_keyEvent, key);
     ghostty_key_event_set_action(_keyEvent, action);
     ghostty_key_event_set_mods(_keyEvent, mods);
     ghostty_key_event_set_unshifted_codepoint(_keyEvent, unshiftedCodepoint);
 
+    _keyText.ref
+      ..ptr = nullptr
+      ..len = 0;
     if (text != null && text.isNotEmpty) {
       final textBytes = utf8.encode(text);
       if (textBytes.length > _keyTextBufCapacity) {
@@ -1228,33 +1229,20 @@ class TerminalState {
         _keyTextBuf = calloc<Uint8>(_keyTextBufCapacity);
       }
       _keyTextBuf.asTypedList(textBytes.length).setAll(0, textBytes);
-      ghostty_key_event_set_utf8(
-        _keyEvent,
-        _keyTextBuf.cast(),
-        textBytes.length,
-      );
-      final result = ghostty_key_encoder_encode(
-        _keyEncoder,
-        _keyEvent,
-        _keyBuf.cast(),
-        256,
-        _keyLen,
-      );
-      if (result == GhosttyResult.GHOSTTY_SUCCESS && _keyLen.value > 0) {
-        _writeOut(_keyBuf, _keyLen.value);
-      }
-    } else {
-      ghostty_key_event_set_utf8(_keyEvent, nullptr, 0);
-      final result = ghostty_key_encoder_encode(
-        _keyEncoder,
-        _keyEvent,
-        _keyBuf.cast(),
-        256,
-        _keyLen,
-      );
-      if (result == GhosttyResult.GHOSTTY_SUCCESS && _keyLen.value > 0) {
-        _writeOut(_keyBuf, _keyLen.value);
-      }
+      _keyText.ref
+        ..ptr = _keyTextBuf
+        ..len = textBytes.length;
+    }
+    ghostty_key_event_set_utf8(_keyEvent, _keyText.ref);
+    final result = ghostty_key_encoder_encode(
+      _keyEncoder,
+      _keyEvent,
+      _keyBuf.cast(),
+      256,
+      _keyLen,
+    );
+    if (result == GhosttyResult.GHOSTTY_SUCCESS && _keyLen.value > 0) {
+      _writeOut(_keyBuf, _keyLen.value);
     }
   }
 
@@ -1305,7 +1293,7 @@ class TerminalState {
     double x,
     double y,
   ) {
-    ghostty_mouse_encoder_setopt_from_terminal(_mouseEncoder, _terminal);
+    ghostty_mouse_encoder_set_from_terminal(_mouseEncoder, _terminal);
     ghostty_mouse_event_set_action(_mouseEvent, action);
     if (button == GhosttyMouseButton.GHOSTTY_MOUSE_BUTTON_UNKNOWN) {
       ghostty_mouse_event_clear_button(_mouseEvent);
@@ -1343,14 +1331,16 @@ class TerminalState {
 
   // Scroll
   void scrollToBottom() {
-    _scrollViewportPtr.ref.tagAsInt =
-        GhosttyTerminalScrollViewportTag.GHOSTTY_SCROLL_VIEWPORT_BOTTOM.value;
+    _scrollViewportPtr.ref.tagAsInt = GhosttyTerminalScrollViewportTag
+        .GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM
+        .value;
     ghostty_terminal_scroll_viewport(_terminal, _scrollViewportPtr.ref);
   }
 
   void scrollToOffset(int offset) {
-    _scrollViewportPtr.ref.tagAsInt =
-        GhosttyTerminalScrollViewportTag.GHOSTTY_SCROLL_VIEWPORT_ROW.value;
+    _scrollViewportPtr.ref.tagAsInt = GhosttyTerminalScrollViewportTag
+        .GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW
+        .value;
     _scrollViewportPtr.ref.value.row = offset < 0 ? 0 : offset;
     ghostty_terminal_scroll_viewport(_terminal, _scrollViewportPtr.ref);
   }
@@ -1373,7 +1363,7 @@ class TerminalState {
     _mouseEncoderSizePtr.ref.padding_top = paddingTop;
     _mouseEncoderSizePtr.ref.padding_right = 0;
     _mouseEncoderSizePtr.ref.padding_bottom = 0;
-    ghostty_mouse_encoder_setopt(
+    ghostty_mouse_encoder_set(
       _mouseEncoder,
       GhosttyMouseEncoderOption.GHOSTTY_MOUSE_ENCODER_OPT_SIZE,
       _mouseEncoderSizePtr.cast(),
@@ -1487,12 +1477,15 @@ class TerminalState {
                 _cellBackgroundPtr.ref.b,
               )
             : _resolveSnapshotColor(style.bg_color, metadata.backgroundArgb);
-        if (style.inverse) {
+        final flags = style.flags;
+        if ((flags & GHOSTTY_STYLE_FLAG_INVERSE) != 0) {
           final swap = foreground;
           foreground = background;
           background = swap;
         }
-        if (style.faint) foreground = _withAlpha(foreground, 0x80);
+        if ((flags & GHOSTTY_STYLE_FLAG_FAINT) != 0) {
+          foreground = _withAlpha(foreground, 0x80);
+        }
         final drawsBackground = background != metadata.backgroundArgb;
         final textLength = _cellUtf8BufferPtr.ref.len;
         final hasHyperlink = _cellHasHyperlinkPtr.value;
@@ -1510,9 +1503,9 @@ class TerminalState {
             foregroundArgb: foreground,
             backgroundArgb: background,
             drawsBackground: drawsBackground,
-            bold: style.bold,
-            italic: style.italic,
-            invisible: style.invisible,
+            bold: (flags & GHOSTTY_STYLE_FLAG_BOLD) != 0,
+            italic: (flags & GHOSTTY_STYLE_FLAG_ITALIC) != 0,
+            invisible: (flags & GHOSTTY_STYLE_FLAG_INVISIBLE) != 0,
             hasHyperlink: hasHyperlink,
             hyperlinkUri: hyperlinkUri,
           );
@@ -1538,7 +1531,6 @@ class TerminalState {
   bool _readCurrentCellIntoScratch() {
     var hasResolvedBackground = false;
     while (true) {
-      _stylePtr.ref.size = sizeOf<GhosttyStyle>();
       _cellUtf8BufferPtr.ref.len = 0;
       final result = ghostty_render_state_row_cells_get_multi(
         _rowCellsPtr.value,
@@ -1553,7 +1545,7 @@ class TerminalState {
       }
       // BG_COLOR is the last batch item and intentionally has no value for a
       // default-background cell. The raw cell, style, and text are still valid.
-      if (result == GhosttyResult.GHOSTTY_INVALID_VALUE &&
+      if (result == GhosttyResult.GHOSTTY_NO_VALUE &&
           _multiWrittenPtr.value == 3) {
         break;
       }
@@ -1594,7 +1586,6 @@ class TerminalState {
   }
 
   String? _hyperlinkUriForScreenCell({required int row, required int col}) {
-    _hyperlinkGridRefPtr.ref.size = sizeOf<GhosttyGridRef>();
     _setPoint(
       _hyperlinkPointPtr.ref,
       GhosttyPointTag.GHOSTTY_POINT_TAG_SCREEN,
@@ -1661,7 +1652,7 @@ class TerminalState {
   }
 
   int _resolveSnapshotColor(GhosttyStyleColor styleColor, int defaultColor) {
-    switch (styleColor.tag) {
+    switch (GhosttyStyleColorTag.fromValue(styleColor.tag)) {
       case GhosttyStyleColorTag.GHOSTTY_STYLE_COLOR_NONE:
         return defaultColor;
       case GhosttyStyleColorTag.GHOSTTY_STYLE_COLOR_RGB:

@@ -98,8 +98,11 @@ if [[ "$os" == "macos" ]]; then
   # Zig/Go auto-detect x86_64. Build libghostty-vt with our explicit target and
   # make Cargo pick it up through pkg-config instead of libghostty-vt-sys'
   # auto-detected vendored build.
+  ghostty_version="$(awk -F '"' '/^#define GHOSTTY_VT_VERSION "/ {print $2}' \
+    "$PROJECT_DIR/ghostty/include/ghostty/vt/version.h")"
+  ghostty_soname="libghostty-vt.${ghostty_version%%.*}.dylib"
   ghostty_dir="${MOTIF_GHOSTTY_VT_DIR:-$PROJECT_DIR/build/native/ghostty-vt/macos/$arch}"
-  if [[ ! -f "$ghostty_dir/libghostty-vt.dylib" ]]; then
+  if [[ ! -f "$ghostty_dir/libghostty-vt.$ghostty_version.dylib" || ! -f "$ghostty_dir/$ghostty_soname" ]]; then
     bash "$PROJECT_DIR/scripts/build_native_deps.sh" \
       --target-os macos \
       --target-arch "$arch" \
@@ -120,7 +123,7 @@ includedir=$PROJECT_DIR/ghostty/include
 
 Name: libghostty-vt
 Description: Ghostty VT engine for Motif
-Version: 0.1.0
+Version: $ghostty_version
 Libs: -L\${libdir} -lghostty-vt
 Cflags: -I\${includedir}
 EOF
@@ -164,7 +167,7 @@ cp -f "$built" "$OUT"
 
 if [[ "$os" == "macos" ]]; then
   cp -f "$ghostty_dir/libghostty-vt.dylib" "$(dirname "$OUT")/libghostty-vt.dylib"
-  ln -sf libghostty-vt.dylib "$(dirname "$OUT")/libghostty-vt.0.dylib"
+  ln -sf libghostty-vt.dylib "$(dirname "$OUT")/$ghostty_soname"
 fi
 
 # Keep the Windows runtime dependency next to the manually-built DLL so the

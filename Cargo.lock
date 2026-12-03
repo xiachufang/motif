@@ -2065,6 +2065,8 @@ dependencies = [
  "heck 0.5.0",
  "libc",
  "pkg-config",
+ "quote",
+ "syn 2.0.117",
 ]
 
 [[package]]

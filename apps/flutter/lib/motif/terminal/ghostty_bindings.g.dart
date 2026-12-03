@@ -28,13 +28,18 @@ external ffi.Pointer<ffi.Uint8> ghostty_alloc(
 
 /// Query a compile-time build configuration value.
 ///
-/// The caller must pass a pointer to the correct output type for the
+/// You must pass a pointer to the correct output type for the
 /// requested data (see GhosttyBuildInfo variants for types).
+///
+/// @snippet c-vt-build-info/src/main.c build-info-query
+///
+/// Full program: @ref c-vt-build-info/src/main.c
 ///
 /// @param data The build info field to query
 /// @param out Pointer to store the result (type depends on data parameter)
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if the
-/// data type is invalid
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if `data` is
+/// GHOSTTY_BUILD_INFO_INVALID or `out` is NULL, or GHOSTTY_UNSUPPORTED
+/// if `data` is not known to this version of the library
 ///
 /// @ingroup build_info
 @ffi.Native<ffi.Int Function(ffi.UnsignedInt, ffi.Pointer<ffi.Void>)>(
@@ -59,8 +64,9 @@ GhosttyResult ghostty_build_info(
 /// @param cell The cell value
 /// @param data The type of data to extract
 /// @param out Pointer to store the extracted data (type depends on data parameter)
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if the
-/// data type is invalid
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if `data` is
+/// GHOSTTY_CELL_DATA_INVALID or `out` is NULL, or GHOSTTY_UNSUPPORTED
+/// if `data` is not known to this version of the library
 ///
 /// @ingroup screen
 @ffi.Native<
@@ -78,6 +84,12 @@ GhosttyResult ghostty_cell_get(
 
 /// Get multiple data fields from a cell in a single call.
 ///
+/// Use this when each call into the library is expensive, for example from
+/// WebAssembly or from another language through its foreign function
+/// interface. It reads every key in one call. From C in the same process it
+/// costs the same as calling ghostty_cell_get() once per key, so use
+/// whichever reads better.
+///
 /// Each element in the keys array specifies a data kind, and the
 /// corresponding element in the values array receives the result.
 ///
@@ -92,7 +104,9 @@ GhosttyResult ghostty_cell_get(
 /// documented output type)
 /// @param[out] out_written On return, receives the number of values
 /// successfully written (may be NULL)
-/// @return GHOSTTY_SUCCESS if all queries succeed
+/// @return GHOSTTY_SUCCESS if every key succeeds. Otherwise the result of the
+/// first key that failed, for example GHOSTTY_UNSUPPORTED for a key
+/// that is not known to this version of the library.
 ///
 /// @ingroup screen
 @ffi.Native<
@@ -129,8 +143,8 @@ GhosttyResult ghostty_cell_get_multi(
 /// The contrast ratio is symmetric and ranges from 1.0 for identical
 /// colors to 21.0 for black and white.
 ///
-/// @param a The first RGB color (must not be NULL)
-/// @param b The second RGB color (must not be NULL)
+/// @param a The first RGB color (NULL returns 0)
+/// @param b The second RGB color (NULL returns 0)
 /// @return WCAG contrast ratio in the range 1.0 to 21.0
 ///
 /// @ingroup color
@@ -150,7 +164,7 @@ external double ghostty_color_contrast(
 /// Returns a normalized value from 0.0 for black to 1.0 for white.
 /// See https://www.w3.org/TR/WCAG20/#relativeluminancedef.
 ///
-/// @param color The RGB color (must not be NULL)
+/// @param color The RGB color (NULL returns 0)
 /// @return Relative luminance in the range 0.0 to 1.0
 ///
 /// @ingroup color
@@ -163,7 +177,7 @@ external double ghostty_color_luminance(ffi.Pointer<GhosttyColorRgb> color);
 /// 6x6x6 color cube, and the grayscale ramp.
 ///
 /// @param[out] out The output palette, an array of exactly 256
-/// GhosttyColorRgb values
+/// GhosttyColorRgb values (NULL does nothing)
 ///
 /// @ingroup color
 @ffi.Native<ffi.Void Function(ffi.Pointer<GhosttyColorRgb>)>()
@@ -187,12 +201,12 @@ external void ghostty_color_palette_default(ffi.Pointer<GhosttyColorRgb> out);
 /// values, or NULL to use Ghostty's default palette
 /// @param skip The palette indices to preserve from @p base, or NULL for
 /// an empty mask
-/// @param bg The terminal background color (must not be NULL)
-/// @param fg The terminal foreground color (must not be NULL)
+/// @param bg The terminal background color (NULL does nothing)
+/// @param fg The terminal foreground color (NULL does nothing)
 /// @param harmonious Whether light themes keep background-to-foreground
 /// orientation
 /// @param[out] out The output palette, an array of exactly 256
-/// GhosttyColorRgb values
+/// GhosttyColorRgb values (NULL does nothing)
 ///
 /// @ingroup color
 @ffi.Native<
@@ -218,15 +232,15 @@ external void ghostty_color_palette_generate(
 ///
 /// Accepts Ghostty's terminal color syntax: X11 color names, hex colors
 /// in 3-, 6-, 9-, or 12-digit form (the leading # is optional for 3- and
-/// 6-digit values), and rgb:<red>/<green>/<blue> or
-/// rgbi:<red>/<green>/<blue> specifications. Leading and trailing spaces
+/// 6-digit values), and `rgb:<red>/<green>/<blue>` or
+/// `rgbi:<red>/<green>/<blue>` specifications. Leading and trailing spaces
 /// and tabs are trimmed.
 ///
-/// @param value The color value bytes (must not be NULL)
+/// @param value The color value bytes (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param len The length of @p value in bytes
-/// @param[out] out The parsed RGB color
+/// @param[out] out The parsed RGB color (NULL returns GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if parsing
-/// fails or @p value is NULL
+/// fails or @p value or @p out is NULL
 ///
 /// @ingroup color
 @ffi.Native<
@@ -257,10 +271,12 @@ GhosttyResult ghostty_color_parse(
 /// tabs around N and COLOR are ignored. COLOR accepts the same syntax as
 /// ghostty_color_parse().
 ///
-/// @param value The palette entry bytes (must not be NULL)
+/// @param value The palette entry bytes (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param len The length of @p value in bytes
-/// @param[out] out_index The parsed palette index
-/// @param[out] out_rgb The parsed RGB color
+/// @param[out] out_index The parsed palette index (NULL returns
+/// GHOSTTY_INVALID_VALUE)
+/// @param[out] out_rgb The parsed RGB color (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE on any
 /// failure, including index overflow
 ///
@@ -297,11 +313,11 @@ GhosttyResult ghostty_color_parse_palette_entry(
 /// Leading and trailing spaces and tabs are trimmed, and matching is
 /// ASCII case-insensitive. Hex values are not accepted by this function.
 ///
-/// @param name The color name bytes (must not be NULL)
+/// @param name The color name bytes (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param len The length of @p name in bytes
-/// @param[out] out The parsed RGB color
+/// @param[out] out The parsed RGB color (NULL returns GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if no color
-/// matches or @p name is NULL
+/// matches or @p name or @p out is NULL
 ///
 /// @ingroup color
 @ffi.Native<
@@ -332,7 +348,7 @@ GhosttyResult ghostty_color_parse_x11(
 /// This is not the metric used internally by
 /// ghostty_color_palette_generate(), which uses CIELAB lightness.
 ///
-/// @param color The RGB color (must not be NULL)
+/// @param color The RGB color (NULL returns 0)
 /// @return Perceived luminance in the range 0.0 to 1.0
 ///
 /// @ingroup color
@@ -347,10 +363,10 @@ external double ghostty_color_perceived_luminance(
 /// from a GhosttyColorRgb value. Primarily useful in WebAssembly environments
 /// where accessing struct fields directly is difficult.
 ///
-/// @param color Pointer to the RGB color value
-/// @param r Pointer to store the red component (0-255)
-/// @param g Pointer to store the green component (0-255)
-/// @param b Pointer to store the blue component (0-255)
+/// @param color Pointer to the RGB color value (NULL does nothing)
+/// @param r Pointer to store the red component (0-255), or NULL to skip it
+/// @param g Pointer to store the green component (0-255), or NULL to skip it
+/// @param b Pointer to store the blue component (0-255), or NULL to skip it
 ///
 /// @ingroup color
 @ffi.Native<
@@ -375,38 +391,41 @@ external void ghostty_color_rgb_get(
 /// The encoded bytes are identical to the terminal's internal CSI ? 996 n
 /// query response.
 ///
-/// Hosts should gate unsolicited sends on GHOSTTY_MODE_COLOR_SCHEME_REPORT
-/// (mode 2031) being set, which can be checked via the mode getters.
+/// Hosts should gate unsolicited sends on GHOSTTY_MODE_REPORT_COLOR_SCHEME
+/// (mode 2031) being set. Read it with ghostty_terminal_get() and
+/// GHOSTTY_TERMINAL_DATA_MODE.
 ///
-/// If the buffer is too small, the function returns GHOSTTY_OUT_OF_SPACE
-/// and writes the required buffer size to @p out_written. The caller can
-/// then retry with a sufficiently sized buffer.
+/// If @p buf is too small, this returns GHOSTTY_OUT_OF_SPACE and sets
+/// @p out_written to the size needed. The buffer may then hold part of the
+/// sequence, which you should discard. To get the size without encoding
+/// anything, pass NULL for @p buf and 0 for @p buf_len.
 ///
 /// @param scheme The color scheme to encode
-/// @param buf Output buffer to write the encoded sequence into (may be NULL)
-/// @param buf_len Size of the output buffer in bytes
-/// @param[out] out_written On success, the number of bytes written. On
-/// GHOSTTY_OUT_OF_SPACE, the required buffer size.
+/// @param buf Buffer to write the sequence into. May be NULL if @p buf_len
+/// is 0.
+/// @param buf_len Size of @p buf in bytes
+/// @param[out] out_written The number of bytes written, or the size needed
+/// if the result is GHOSTTY_OUT_OF_SPACE
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_SPACE if the buffer
-/// is too small
+/// is too small, or GHOSTTY_INVALID_VALUE if @p out_written is NULL
 @ffi.Native<
   ffi.Int Function(
     ffi.UnsignedInt,
-    ffi.Pointer<ffi.Char>,
+    ffi.Pointer<ffi.Uint8>,
     ffi.Size,
     ffi.Pointer<ffi.Size>,
   )
 >(symbol: 'ghostty_color_scheme_report_encode')
 external int _ghostty_color_scheme_report_encode(
   int scheme,
-  ffi.Pointer<ffi.Char> buf,
+  ffi.Pointer<ffi.Uint8> buf,
   int buf_len,
   ffi.Pointer<ffi.Size> out_written,
 );
 
 GhosttyResult ghostty_color_scheme_report_encode(
   GhosttyColorScheme scheme,
-  ffi.Pointer<ffi.Char> buf,
+  ffi.Pointer<ffi.Uint8> buf,
   int buf_len,
   ffi.Pointer<ffi.Size> out_written,
 ) {
@@ -440,6 +459,9 @@ external int ghostty_color_x11_name_count();
 /// exact supported spellings from rgb.txt; ghostty_color_parse_x11() also
 /// matches them case-insensitively.
 ///
+/// A library built without the color feature returns an empty table, so its
+/// first entry is the terminator and the loop below does nothing.
+///
 /// @code{.c}
 /// for (const GhosttyColorX11Entry* e = ghostty_color_x11_names();
 /// e->name != NULL;
@@ -459,35 +481,38 @@ external ffi.Pointer<GhosttyColorX11Entry> ghostty_color_x11_names();
 /// Encodes a focus gained (CSI I) or focus lost (CSI O) report into the
 /// provided buffer.
 ///
-/// If the buffer is too small, the function returns GHOSTTY_OUT_OF_SPACE
-/// and writes the required buffer size to @p out_written. The caller can
-/// then retry with a sufficiently sized buffer.
+/// If @p buf is too small, this returns GHOSTTY_OUT_OF_SPACE and sets
+/// @p out_written to the size needed. The buffer may then hold part of the
+/// sequence, which you should discard. To get the size without encoding
+/// anything, pass NULL for @p buf and 0 for @p buf_len.
 ///
 /// @param event The focus event to encode
-/// @param buf Output buffer to write the encoded sequence into (may be NULL)
-/// @param buf_len Size of the output buffer in bytes
-/// @param[out] out_written On success, the number of bytes written. On
-/// GHOSTTY_OUT_OF_SPACE, the required buffer size.
+/// @param buf Buffer to write the sequence into. May be NULL if @p buf_len
+/// is 0.
+/// @param buf_len Size of @p buf in bytes
+/// @param[out] out_written The number of bytes written, or the size needed
+/// if the result is GHOSTTY_OUT_OF_SPACE
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_SPACE if the buffer
-/// is too small
+/// is too small, or GHOSTTY_INVALID_VALUE if @p event is not a known
+/// focus event or @p out_written is NULL
 @ffi.Native<
   ffi.Int Function(
     ffi.UnsignedInt,
-    ffi.Pointer<ffi.Char>,
+    ffi.Pointer<ffi.Uint8>,
     ffi.Size,
     ffi.Pointer<ffi.Size>,
   )
 >(symbol: 'ghostty_focus_encode')
 external int _ghostty_focus_encode(
   int event,
-  ffi.Pointer<ffi.Char> buf,
+  ffi.Pointer<ffi.Uint8> buf,
   int buf_len,
   ffi.Pointer<ffi.Size> out_written,
 );
 
 GhosttyResult ghostty_focus_encode(
   GhosttyFocusEvent event,
-  ffi.Pointer<ffi.Char> buf,
+  ffi.Pointer<ffi.Uint8> buf,
   int buf_len,
   ffi.Pointer<ffi.Size> out_written,
 ) {
@@ -505,9 +530,9 @@ GhosttyResult ghostty_focus_encode(
 ///
 /// If an error occurs, the writer may already contain a partial formatted
 /// output. The operation cannot be resumed from that partial output. This
-/// function does not flush or make the caller's destination durable.
+/// function does not flush or make your destination durable.
 ///
-/// @param formatter The formatter handle (must not be NULL)
+/// @param formatter The formatter handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param writer Destination writer whose write callback must not be NULL
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_IO_ERROR if the writer rejects
 /// output, GHOSTTY_LIMIT_EXCEEDED if output accounting overflows, or
@@ -533,18 +558,20 @@ GhosttyResult ghostty_formatter_format(
 ///
 /// Each call formats the current terminal state. The buffer is allocated
 /// using the provided allocator (or the default allocator if NULL).
-/// The caller is responsible for freeing the returned buffer with
+/// You are responsible for freeing the returned buffer with
 /// ghostty_free(), passing the same allocator (or NULL for the default)
 /// that was used for the allocation.
 /// Empty output returns GHOSTTY_SUCCESS with *out_ptr set to NULL and
 /// *out_len set to zero. This result can be passed to ghostty_free().
 ///
-/// @param formatter The formatter handle (must not be NULL)
+/// @param formatter The formatter handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param allocator Pointer to allocator, or NULL to use the default allocator
-/// @param out_ptr Pointer to receive the allocated buffer
-/// @param out_len Pointer to receive the length of the output in bytes
+/// @param out_ptr Pointer to receive the allocated buffer (NULL returns
+/// GHOSTTY_INVALID_VALUE)
+/// @param out_len Pointer to receive the length of the output in bytes (NULL
+/// returns GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_MEMORY on allocation
-/// failure
+/// failure, GHOSTTY_INVALID_VALUE if an output pointer is NULL
 ///
 /// @ingroup formatter
 @ffi.Native<
@@ -573,22 +600,36 @@ GhosttyResult ghostty_formatter_format_alloc(
   );
 }
 
-/// Run the formatter and produce output into the caller-provided buffer.
+/// Run the formatter and produce output into your buffer.
 ///
 /// Each call formats the current terminal state. Pass NULL for buf to
-/// query the required buffer size without writing any output; in that case
-/// out_written receives the required size and the return value is
-/// GHOSTTY_OUT_OF_SPACE.
+/// query the required buffer size without writing any output. out_written
+/// receives the required size and the return value is GHOSTTY_OUT_OF_SPACE.
+///
+/// Empty output needs no space, so that query returns GHOSTTY_SUCCESS with a
+/// size of 0 instead. Handle both results:
+///
+/// @code{.c}
+/// size_t needed = 0;
+/// GhosttyResult result = ghostty_formatter_format_buf(formatter, NULL, 0, &needed);
+/// if (result == GHOSTTY_SUCCESS) return; // Nothing to format.
+/// if (result != GHOSTTY_OUT_OF_SPACE) return; // A real error.
+///
+/// uint8_t* buf = malloc(needed);
+/// size_t written = 0;
+/// result = ghostty_formatter_format_buf(formatter, buf, needed, &written);
+/// @endcode
 ///
 /// If the buffer is too small, returns GHOSTTY_OUT_OF_SPACE and sets
-/// out_written to the required size. The caller can then retry with a
+/// out_written to the required size. You can then retry with a
 /// larger buffer.
 ///
-/// @param formatter The formatter handle (must not be NULL)
+/// @param formatter The formatter handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param buf Pointer to the output buffer, or NULL to query size
 /// @param buf_len Length of the output buffer in bytes
 /// @param out_written Pointer to receive the number of bytes written,
-/// or the required size on failure
+/// or the required size on failure (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, or an error code on failure
 ///
 /// @ingroup formatter
@@ -629,15 +670,107 @@ GhosttyResult ghostty_formatter_format_buf(
 @ffi.Native<ffi.Void Function(GhosttyFormatter)>()
 external void ghostty_formatter_free(GhosttyFormatter formatter);
 
+/// Read the current value of a formatter option.
+///
+/// `out` points to a variable of the type listed on the option. On success
+/// the formatter writes the option's value there.
+///
+/// @code{.c}
+/// bool trim;
+/// ghostty_formatter_get(formatter, GHOSTTY_FORMATTER_OPT_TRIM, &trim);
+/// @endcode
+///
+/// @param formatter The formatter handle (NULL returns GHOSTTY_INVALID_VALUE)
+/// @param option The option to read
+/// @param out Pointer that receives the value (NULL returns GHOSTTY_INVALID_VALUE)
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_NO_VALUE if the option is
+/// not set (only possible for GHOSTTY_FORMATTER_OPT_SELECTION),
+/// GHOSTTY_INVALID_VALUE if `formatter` or `out` is NULL, or
+/// GHOSTTY_UNSUPPORTED if `option` is not known to this version of
+/// the library
+///
+/// @ingroup formatter
+@ffi.Native<
+  ffi.Int Function(GhosttyFormatter, ffi.UnsignedInt, ffi.Pointer<ffi.Void>)
+>(symbol: 'ghostty_formatter_get')
+external int _ghostty_formatter_get(
+  GhosttyFormatter formatter,
+  int option,
+  ffi.Pointer<ffi.Void> out,
+);
+
+GhosttyResult ghostty_formatter_get(
+  GhosttyFormatter formatter,
+  GhosttyFormatterOption option,
+  ffi.Pointer<ffi.Void> out,
+) {
+  return GhosttyResult.fromValue(
+    _ghostty_formatter_get(formatter, option.value, out),
+  );
+}
+
+/// Set a formatter option.
+///
+/// `value` points to the option's new value. Its type is listed on each
+/// GhosttyFormatterOption. The formatter copies the value, so it only has
+/// to be valid during the call. The change applies to every format call
+/// after this one.
+///
+/// Passing NULL for `value` puts the option back to its default, the same
+/// value a new formatter starts with.
+///
+/// @code{.c}
+/// GhosttyFormatterFormat emit = GHOSTTY_FORMATTER_FORMAT_HTML;
+/// ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EMIT, &emit);
+///
+/// // Later, go back to the default (plain text).
+/// ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EMIT, NULL);
+/// @endcode
+///
+/// If the call fails, the option keeps its previous value.
+///
+/// @param formatter The formatter handle (NULL returns GHOSTTY_INVALID_VALUE)
+/// @param option The option to set
+/// @param value Pointer to the new value, or NULL to reset the option to its
+/// default
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if `formatter`
+/// is NULL or the value is not valid for the option (such as an
+/// unknown format, an extras bit with no meaning, or a selection
+/// with a zeroed grid reference), or GHOSTTY_UNSUPPORTED if
+/// `option` is not known to this version of the library
+///
+/// @ingroup formatter
+@ffi.Native<
+  ffi.Int Function(GhosttyFormatter, ffi.UnsignedInt, ffi.Pointer<ffi.Void>)
+>(symbol: 'ghostty_formatter_set')
+external int _ghostty_formatter_set(
+  GhosttyFormatter formatter,
+  int option,
+  ffi.Pointer<ffi.Void> value,
+);
+
+GhosttyResult ghostty_formatter_set(
+  GhosttyFormatter formatter,
+  GhosttyFormatterOption option,
+  ffi.Pointer<ffi.Void> value,
+) {
+  return GhosttyResult.fromValue(
+    _ghostty_formatter_set(formatter, option.value, value),
+  );
+}
+
 /// Create a formatter for a terminal's active screen.
 ///
 /// The terminal must outlive the formatter. The formatter stores a borrowed
 /// reference to the terminal and reads its current state on each format call.
 ///
+/// The new formatter starts with the default for every option, as listed on
+/// GhosttyFormatterOption. Change them with ghostty_formatter_set().
+///
 /// @param allocator Pointer to allocator, or NULL to use the default allocator
-/// @param formatter Pointer to store the created formatter handle
-/// @param terminal The terminal to format (must not be NULL)
-/// @param options Formatting options
+/// @param formatter Pointer to store the created formatter handle (NULL
+/// returns GHOSTTY_INVALID_VALUE)
+/// @param terminal The terminal to format (NULL returns GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, or an error code on failure
 ///
 /// @ingroup formatter
@@ -646,24 +779,21 @@ external void ghostty_formatter_free(GhosttyFormatter formatter);
     ffi.Pointer<GhosttyAllocator>,
     ffi.Pointer<GhosttyFormatter>,
     GhosttyTerminal,
-    GhosttyFormatterTerminalOptions,
   )
 >(symbol: 'ghostty_formatter_terminal_new')
 external int _ghostty_formatter_terminal_new(
   ffi.Pointer<GhosttyAllocator> allocator,
   ffi.Pointer<GhosttyFormatter> formatter,
   GhosttyTerminal terminal,
-  GhosttyFormatterTerminalOptions options,
 );
 
 GhosttyResult ghostty_formatter_terminal_new(
   ffi.Pointer<GhosttyAllocator> allocator,
   ffi.Pointer<GhosttyFormatter> formatter,
   GhosttyTerminal terminal,
-  GhosttyFormatterTerminalOptions options,
 ) {
   return GhosttyResult.fromValue(
-    _ghostty_formatter_terminal_new(allocator, formatter, terminal, options),
+    _ghostty_formatter_terminal_new(allocator, formatter, terminal),
   );
 }
 
@@ -673,13 +803,10 @@ GhosttyResult ghostty_formatter_terminal_new(
 /// ghostty_formatter_format_alloc(). Pass the same allocator that was
 /// used for the allocation, or NULL if the default allocator was used.
 ///
-/// On platforms where the library's internal allocator differs from the
-/// consumer's C runtime (e.g. Windows, where Zig's libc and MSVC's CRT
-/// maintain separate heaps), calling the standard C free() on memory
-/// allocated by the library causes undefined behavior. This function
-/// guarantees the correct allocator is used regardless of platform.
+/// Use this instead of the C `free()`, which can use a different heap than
+/// the library. See @ref memory-buffers for why.
 ///
-/// It is safe to pass a NULL pointer; the call is a no-op in that case.
+/// Passing a NULL `ptr` does nothing.
 ///
 /// @param allocator Pointer to the allocator that was used to allocate the
 /// memory, or NULL if the default allocator was used
@@ -703,7 +830,8 @@ external void ghostty_free(
 
 /// Get the cell from a grid reference.
 ///
-/// @param ref Pointer to the grid reference
+/// @param ref Pointer to the grid reference (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @param[out] out_cell On success, set to the cell at the ref's position (may be NULL)
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if the ref's
 /// node is NULL
@@ -728,18 +856,41 @@ GhosttyResult ghostty_grid_ref_cell(
 /// position.
 ///
 /// Writes the full grapheme cluster (the cell's primary codepoint followed by
-/// any combining codepoints) into the provided buffer. If the cell has no text,
-/// out_len is set to 0 and GHOSTTY_SUCCESS is returned.
+/// any combining codepoints) into the provided buffer. Both @p buf_len and
+/// @p out_written count codepoints, not bytes.
 ///
-/// If the buffer is too small (or NULL), the function returns
-/// GHOSTTY_OUT_OF_SPACE and writes the required number of codepoints to
-/// out_len. The caller can then retry with a sufficiently sized buffer.
+/// If @p buf is too small, this returns GHOSTTY_OUT_OF_SPACE, sets
+/// @p out_written to the number of codepoints needed, and leaves @p buf
+/// unchanged. To get the count without copying anything, pass NULL for
+/// @p buf and 0 for @p buf_len. A cell with no text returns GHOSTTY_SUCCESS
+/// with @p out_written set to 0.
 ///
-/// @param ref Pointer to the grid reference
-/// @param buf Output buffer of uint32_t codepoints (may be NULL)
-/// @param buf_len Number of uint32_t elements in the buffer
-/// @param[out] out_len On success, the number of codepoints written. On
-/// GHOSTTY_OUT_OF_SPACE, the required buffer size in codepoints.
+/// Most cells hold a single codepoint, so a small fixed buffer usually
+/// works. Fall back to a heap buffer for longer clusters:
+///
+/// @code{.c}
+/// uint32_t stack[8];
+/// uint32_t *codepoints = stack;
+/// size_t count = 0;
+/// GhosttyResult result = ghostty_grid_ref_graphemes(&ref, stack, 8, &count);
+/// if (result == GHOSTTY_OUT_OF_SPACE) {
+/// codepoints = malloc(count * sizeof(uint32_t));
+/// result = ghostty_grid_ref_graphemes(&ref, codepoints, count, &count);
+/// }
+/// if (result == GHOSTTY_SUCCESS) {
+/// // codepoints[0] through codepoints[count - 1] hold the cluster
+/// }
+/// if (codepoints != stack) free(codepoints);
+/// @endcode
+///
+/// @param ref Pointer to the grid reference (NULL returns
+/// GHOSTTY_INVALID_VALUE)
+/// @param buf Buffer to write the codepoints into. May be NULL if @p buf_len
+/// is 0.
+/// @param buf_len Number of uint32_t elements @p buf can hold
+/// @param[out] out_written The number of codepoints written, or the number
+/// needed if the result is GHOSTTY_OUT_OF_SPACE (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if the ref's
 /// node is NULL, GHOSTTY_OUT_OF_SPACE if the buffer is too small
 ///
@@ -756,34 +907,51 @@ external int _ghostty_grid_ref_graphemes(
   ffi.Pointer<GhosttyGridRef> ref,
   ffi.Pointer<ffi.Uint32> buf,
   int buf_len,
-  ffi.Pointer<ffi.Size> out_len,
+  ffi.Pointer<ffi.Size> out_written,
 );
 
 GhosttyResult ghostty_grid_ref_graphemes(
   ffi.Pointer<GhosttyGridRef> ref,
   ffi.Pointer<ffi.Uint32> buf,
   int buf_len,
-  ffi.Pointer<ffi.Size> out_len,
+  ffi.Pointer<ffi.Size> out_written,
 ) {
   return GhosttyResult.fromValue(
-    _ghostty_grid_ref_graphemes(ref, buf, buf_len, out_len),
+    _ghostty_grid_ref_graphemes(ref, buf, buf_len, out_written),
   );
 }
 
 /// Get the hyperlink URI for the cell at the grid reference's position.
 ///
-/// Writes the URI bytes into the provided buffer. If the cell has no
-/// hyperlink, out_len is set to 0 and GHOSTTY_SUCCESS is returned.
+/// Writes the URI bytes into the provided buffer.
 ///
-/// If the buffer is too small (or NULL), the function returns
-/// GHOSTTY_OUT_OF_SPACE and writes the required number of bytes to
-/// out_len. The caller can then retry with a sufficiently sized buffer.
+/// The URI is not NUL-terminated.
 ///
-/// @param ref Pointer to the grid reference
-/// @param buf Output buffer for the URI bytes (may be NULL)
-/// @param buf_len Size of the output buffer in bytes
-/// @param[out] out_len On success, the number of bytes written. On
-/// GHOSTTY_OUT_OF_SPACE, the required buffer size in bytes.
+/// If @p buf is too small, this returns GHOSTTY_OUT_OF_SPACE, sets
+/// @p out_written to the size needed, and leaves @p buf unchanged. To get
+/// the size without copying anything, pass NULL for @p buf and 0 for
+/// @p buf_len. A cell with no hyperlink returns GHOSTTY_SUCCESS with
+/// @p out_written set to 0.
+///
+/// URIs can be long, so asking for the size first is often simplest:
+///
+/// @code{.c}
+/// size_t len = 0;
+/// if (ghostty_grid_ref_hyperlink_uri(&ref, NULL, 0, &len) == GHOSTTY_OUT_OF_SPACE) {
+/// uint8_t *uri = malloc(len);
+/// ghostty_grid_ref_hyperlink_uri(&ref, uri, len, &len);
+/// // uri holds len bytes
+/// free(uri);
+/// }
+/// @endcode
+///
+/// @param ref Pointer to the grid reference (NULL returns
+/// GHOSTTY_INVALID_VALUE)
+/// @param buf Buffer to write the URI into. May be NULL if @p buf_len is 0.
+/// @param buf_len Size of @p buf in bytes
+/// @param[out] out_written The number of bytes written, or the size needed
+/// if the result is GHOSTTY_OUT_OF_SPACE (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if the ref's
 /// node is NULL, GHOSTTY_OUT_OF_SPACE if the buffer is too small
 ///
@@ -800,23 +968,24 @@ external int _ghostty_grid_ref_hyperlink_uri(
   ffi.Pointer<GhosttyGridRef> ref,
   ffi.Pointer<ffi.Uint8> buf,
   int buf_len,
-  ffi.Pointer<ffi.Size> out_len,
+  ffi.Pointer<ffi.Size> out_written,
 );
 
 GhosttyResult ghostty_grid_ref_hyperlink_uri(
   ffi.Pointer<GhosttyGridRef> ref,
   ffi.Pointer<ffi.Uint8> buf,
   int buf_len,
-  ffi.Pointer<ffi.Size> out_len,
+  ffi.Pointer<ffi.Size> out_written,
 ) {
   return GhosttyResult.fromValue(
-    _ghostty_grid_ref_hyperlink_uri(ref, buf, buf_len, out_len),
+    _ghostty_grid_ref_hyperlink_uri(ref, buf, buf_len, out_written),
   );
 }
 
 /// Get the row from a grid reference.
 ///
-/// @param ref Pointer to the grid reference
+/// @param ref Pointer to the grid reference (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @param[out] out_row On success, set to the row at the ref's position (may be NULL)
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if the ref's
 /// node is NULL
@@ -839,7 +1008,8 @@ GhosttyResult ghostty_grid_ref_row(
 
 /// Get the style of the cell at the grid reference's position.
 ///
-/// @param ref Pointer to the grid reference
+/// @param ref Pointer to the grid reference (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @param[out] out_style On success, set to the cell's style (may be NULL)
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if the ref's
 /// node is NULL
@@ -866,30 +1036,39 @@ GhosttyResult ghostty_grid_ref_style(
 /// the encoder's current options. The sequence is written to the provided buffer.
 ///
 /// Not all key events produce output. For example, unmodified modifier keys
-/// typically don't generate escape sequences. Check the out_len parameter to
-/// determine if any data was written.
+/// typically don't generate escape sequences. For those events this returns
+/// GHOSTTY_SUCCESS with @p out_written set to 0.
 ///
-/// If the output buffer is too small, this function returns GHOSTTY_OUT_OF_SPACE
-/// and out_len will contain the required buffer size. The caller can then
-/// allocate a larger buffer and call the function again.
+/// If @p buf is too small, this returns GHOSTTY_OUT_OF_SPACE and sets
+/// @p out_written to the size needed. The buffer may then hold part of the
+/// sequence, which you should discard. To get the size without encoding
+/// anything, pass NULL for @p buf and 0 for @p buf_len. An event with no
+/// output still returns GHOSTTY_SUCCESS in that case, because it needs no
+/// space.
 ///
-/// @param encoder The encoder handle, must not be NULL
-/// @param event The key event to encode, must not be NULL
-/// @param out_buf Buffer to write the encoded sequence to
-/// @param out_buf_size Size of the output buffer in bytes
-/// @param out_len Pointer to store the number of bytes written (may be NULL)
+/// @param encoder The encoder handle (NULL returns GHOSTTY_INVALID_VALUE)
+/// @param event The key event to encode (NULL returns GHOSTTY_INVALID_VALUE)
+/// @param buf Buffer to write the sequence into. May be NULL if @p buf_len
+/// is 0.
+/// @param buf_len Size of @p buf in bytes
+/// @param[out] out_written The number of bytes written, or the size needed
+/// if the result is GHOSTTY_OUT_OF_SPACE. NULL returns GHOSTTY_INVALID_VALUE.
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_SPACE if buffer too small, or other error code
 ///
 /// ## Example: Calculate required buffer size
 ///
 /// @code{.c}
-/// // Query the required size with a NULL buffer (always returns OUT_OF_SPACE)
+/// // Query the required size with a NULL buffer
 /// size_t required = 0;
 /// GhosttyResult result = ghostty_key_encoder_encode(encoder, event, NULL, 0, &required);
+/// if (result == GHOSTTY_SUCCESS) {
+/// // This event produces no output, so there is nothing to send
+/// return;
+/// }
 /// assert(result == GHOSTTY_OUT_OF_SPACE);
 ///
 /// // Allocate buffer of required size
-/// char *buf = malloc(required);
+/// uint8_t *buf = malloc(required);
 ///
 /// // Encode with properly sized buffer
 /// size_t written = 0;
@@ -905,7 +1084,7 @@ GhosttyResult ghostty_grid_ref_style(
 ///
 /// @code{.c}
 /// // Most escape sequences are short, so a static buffer often suffices
-/// char buf[128];
+/// uint8_t buf[128];
 /// size_t written = 0;
 /// GhosttyResult result = ghostty_key_encoder_encode(encoder, event, buf, sizeof(buf), &written);
 ///
@@ -914,7 +1093,7 @@ GhosttyResult ghostty_grid_ref_style(
 /// write(pty_fd, buf, written);
 /// } else if (result == GHOSTTY_OUT_OF_SPACE) {
 /// // Buffer too small, written contains required size
-/// char *dynamic_buf = malloc(written);
+/// uint8_t *dynamic_buf = malloc(written);
 /// result = ghostty_key_encoder_encode(encoder, event, dynamic_buf, written, &written);
 /// assert(result == GHOSTTY_SUCCESS);
 /// write(pty_fd, dynamic_buf, written);
@@ -927,7 +1106,7 @@ GhosttyResult ghostty_grid_ref_style(
   ffi.Int Function(
     GhosttyKeyEncoder,
     GhosttyKeyEvent,
-    ffi.Pointer<ffi.Char>,
+    ffi.Pointer<ffi.Uint8>,
     ffi.Size,
     ffi.Pointer<ffi.Size>,
   )
@@ -935,20 +1114,20 @@ GhosttyResult ghostty_grid_ref_style(
 external int _ghostty_key_encoder_encode(
   GhosttyKeyEncoder encoder,
   GhosttyKeyEvent event,
-  ffi.Pointer<ffi.Char> out_buf,
-  int out_buf_size,
-  ffi.Pointer<ffi.Size> out_len,
+  ffi.Pointer<ffi.Uint8> buf,
+  int buf_len,
+  ffi.Pointer<ffi.Size> out_written,
 );
 
 GhosttyResult ghostty_key_encoder_encode(
   GhosttyKeyEncoder encoder,
   GhosttyKeyEvent event,
-  ffi.Pointer<ffi.Char> out_buf,
-  int out_buf_size,
-  ffi.Pointer<ffi.Size> out_len,
+  ffi.Pointer<ffi.Uint8> buf,
+  int buf_len,
+  ffi.Pointer<ffi.Size> out_written,
 ) {
   return GhosttyResult.fromValue(
-    _ghostty_key_encoder_encode(encoder, event, out_buf, out_buf_size, out_len),
+    _ghostty_key_encoder_encode(encoder, event, buf, buf_len, out_written),
   );
 }
 
@@ -966,11 +1145,12 @@ external void ghostty_key_encoder_free(GhosttyKeyEncoder encoder);
 /// Create a new key encoder instance.
 ///
 /// Creates a new key encoder with default options. The encoder can be configured
-/// using ghostty_key_encoder_setopt() and must be freed using
+/// using ghostty_key_encoder_set() and must be freed using
 /// ghostty_key_encoder_free() when no longer needed.
 ///
 /// @param allocator Pointer to the allocator to use for memory management, or NULL to use the default allocator
-/// @param encoder Pointer to store the created encoder handle
+/// @param encoder Pointer to store the created encoder handle (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, or an error code on failure
 ///
 /// @ingroup key
@@ -1001,53 +1181,85 @@ GhosttyResult ghostty_key_encoder_new(
 ///
 /// If you are using a terminal instance, you can set the key encoding
 /// options based on the active terminal state (e.g. legacy vs Kitty mode
-/// and associated flags) with ghostty_key_encoder_setopt_from_terminal().
+/// and associated flags) with ghostty_key_encoder_set_from_terminal().
 ///
-/// A null pointer value does nothing. It does not reset the value to the
-/// default. The setopt call will do nothing.
+/// Passing NULL for `value` resets the option to its default, the same
+/// value a new encoder starts with. Each option's default is listed on
+/// GhosttyKeyEncoderOption.
 ///
-/// @param encoder The encoder handle, must not be NULL
+/// @code{.c}
+/// bool enabled = true;
+/// ghostty_key_encoder_set(
+/// encoder, GHOSTTY_KEY_ENCODER_OPT_CURSOR_KEY_APPLICATION, &enabled);
+///
+/// // Later, put the option back to its default (false).
+/// ghostty_key_encoder_set(
+/// encoder, GHOSTTY_KEY_ENCODER_OPT_CURSOR_KEY_APPLICATION, NULL);
+/// @endcode
+///
+/// @param encoder The encoder handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param option The option to set
-/// @param value Pointer to the value to set (type depends on the option)
+/// @param value Pointer to the value to set (type depends on the option), or
+/// NULL to reset the option to its default
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if `encoder` is
+/// NULL or the value is out of range (such as an unknown
+/// GhosttyOptionAsAlt), or GHOSTTY_UNSUPPORTED if `option` is not
+/// known to this version of the library
 ///
 /// @ingroup key
 @ffi.Native<
-  ffi.Void Function(GhosttyKeyEncoder, ffi.UnsignedInt, ffi.Pointer<ffi.Void>)
->(symbol: 'ghostty_key_encoder_setopt')
-external void _ghostty_key_encoder_setopt(
+  ffi.Int Function(GhosttyKeyEncoder, ffi.UnsignedInt, ffi.Pointer<ffi.Void>)
+>(symbol: 'ghostty_key_encoder_set')
+external int _ghostty_key_encoder_set(
   GhosttyKeyEncoder encoder,
   int option,
   ffi.Pointer<ffi.Void> value,
 );
 
-void ghostty_key_encoder_setopt(
+GhosttyResult ghostty_key_encoder_set(
   GhosttyKeyEncoder encoder,
   GhosttyKeyEncoderOption option,
   ffi.Pointer<ffi.Void> value,
 ) {
-  return _ghostty_key_encoder_setopt(encoder, option.value, value);
+  return GhosttyResult.fromValue(
+    _ghostty_key_encoder_set(encoder, option.value, value),
+  );
 }
 
 /// Set encoder options from a terminal's current state.
 ///
 /// Reads the terminal's current modes and flags and applies them to the
 /// encoder's options. This sets cursor key application mode, keypad mode,
-/// alt escape prefix, modifyOtherKeys state, and Kitty keyboard protocol
-/// flags from the terminal state.
+/// backarrow key mode, ignore-keypad-with-numlock, alt escape prefix,
+/// modifyOtherKeys state, and Kitty keyboard protocol flags from the terminal
+/// state.
 ///
 /// Note that the `macos_option_as_alt` option cannot be determined from
 /// terminal state and is reset to `GHOSTTY_OPTION_AS_ALT_FALSE` by this
-/// call. Use ghostty_key_encoder_setopt() to set it afterward if needed.
+/// call. Use ghostty_key_encoder_set() to set it afterward if needed.
 ///
-/// @param encoder The encoder handle, must not be NULL
-/// @param terminal The terminal handle, must not be NULL
+/// @param encoder The encoder handle
+/// @param terminal The terminal handle
+/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_INVALID_VALUE if `encoder`
+/// or `terminal` is NULL. On error the encoder is not changed.
 ///
 /// @ingroup key
-@ffi.Native<ffi.Void Function(GhosttyKeyEncoder, GhosttyTerminal)>()
-external void ghostty_key_encoder_setopt_from_terminal(
+@ffi.Native<ffi.Int Function(GhosttyKeyEncoder, GhosttyTerminal)>(
+  symbol: 'ghostty_key_encoder_set_from_terminal',
+)
+external int _ghostty_key_encoder_set_from_terminal(
   GhosttyKeyEncoder encoder,
   GhosttyTerminal terminal,
 );
+
+GhosttyResult ghostty_key_encoder_set_from_terminal(
+  GhosttyKeyEncoder encoder,
+  GhosttyTerminal terminal,
+) {
+  return GhosttyResult.fromValue(
+    _ghostty_key_encoder_set_from_terminal(encoder, terminal),
+  );
+}
 
 /// Free a key event instance.
 ///
@@ -1062,8 +1274,8 @@ external void ghostty_key_event_free(GhosttyKeyEvent event);
 
 /// Get the key action (press, release, repeat).
 ///
-/// @param event The key event handle, must not be NULL
-/// @return The key action
+/// @param event The key event handle
+/// @return The key action, or GHOSTTY_KEY_ACTION_RELEASE if `event` is NULL
 ///
 /// @ingroup key
 @ffi.Native<ffi.UnsignedInt Function(GhosttyKeyEvent)>(
@@ -1077,8 +1289,9 @@ GhosttyKeyAction ghostty_key_event_get_action(GhosttyKeyEvent event) {
 
 /// Get whether the key event is part of a composition sequence.
 ///
-/// @param event The key event handle, must not be NULL
-/// @return Whether the key event is part of a composition sequence
+/// @param event The key event handle
+/// @return Whether the key event is part of a composition sequence, or false
+/// if `event` is NULL
 ///
 /// @ingroup key
 @ffi.Native<ffi.Bool Function(GhosttyKeyEvent)>()
@@ -1086,8 +1299,9 @@ external bool ghostty_key_event_get_composing(GhosttyKeyEvent event);
 
 /// Get the consumed modifiers bitmask.
 ///
-/// @param event The key event handle, must not be NULL
-/// @return The consumed modifiers bitmask
+/// @param event The key event handle
+/// @return The consumed modifiers bitmask, or 0 (no modifiers) if `event` is
+/// NULL
 ///
 /// @ingroup key
 @ffi.Native<GhosttyMods Function(GhosttyKeyEvent)>()
@@ -1095,8 +1309,9 @@ external int ghostty_key_event_get_consumed_mods(GhosttyKeyEvent event);
 
 /// Get the physical key code.
 ///
-/// @param event The key event handle, must not be NULL
-/// @return The physical key code
+/// @param event The key event handle
+/// @return The physical key code, or GHOSTTY_KEY_UNIDENTIFIED if `event` is
+/// NULL
 ///
 /// @ingroup key
 @ffi.Native<ffi.UnsignedInt Function(GhosttyKeyEvent)>(
@@ -1110,8 +1325,8 @@ GhosttyKey ghostty_key_event_get_key(GhosttyKeyEvent event) {
 
 /// Get the modifier keys bitmask.
 ///
-/// @param event The key event handle, must not be NULL
-/// @return The modifier keys bitmask
+/// @param event The key event handle
+/// @return The modifier keys bitmask, or 0 (no modifiers) if `event` is NULL
 ///
 /// @ingroup key
 @ffi.Native<GhosttyMods Function(GhosttyKeyEvent)>()
@@ -1119,8 +1334,8 @@ external int ghostty_key_event_get_mods(GhosttyKeyEvent event);
 
 /// Get the unshifted Unicode codepoint.
 ///
-/// @param event The key event handle, must not be NULL
-/// @return The unshifted Unicode codepoint
+/// @param event The key event handle
+/// @return The unshifted Unicode codepoint, or 0 if `event` is NULL
 ///
 /// @ingroup key
 @ffi.Native<ffi.Uint32 Function(GhosttyKeyEvent)>()
@@ -1128,20 +1343,25 @@ external int ghostty_key_event_get_unshifted_codepoint(GhosttyKeyEvent event);
 
 /// Get the UTF-8 text generated by the key event.
 ///
-/// The returned pointer is valid until the event is freed or the UTF-8 text is modified.
+/// The event does not copy its text, so the returned string points at the
+/// same bytes that were passed to ghostty_key_event_set_utf8(). It stays
+/// valid while those bytes do, until the event is freed or its text is set
+/// again.
 ///
-/// @param event The key event handle, must not be NULL
-/// @param len Pointer to store the length of the UTF-8 text in bytes (may be NULL)
-/// @return The UTF-8 text (or NULL for empty)
+/// The bytes are not null-terminated. Always use the length:
+///
+/// @code{.c}
+/// GhosttyString text = ghostty_key_event_get_utf8(event);
+/// printf("%.*s\n", (int)text.len, (const char *)text.ptr);
+/// @endcode
+///
+/// @param event The key event handle
+/// @return The UTF-8 text. If the event has no text or `event` is NULL, the
+/// string has a length of zero.
 ///
 /// @ingroup key
-@ffi.Native<
-  ffi.Pointer<ffi.Char> Function(GhosttyKeyEvent, ffi.Pointer<ffi.Size>)
->()
-external ffi.Pointer<ffi.Char> ghostty_key_event_get_utf8(
-  GhosttyKeyEvent event,
-  ffi.Pointer<ffi.Size> len,
-);
+@ffi.Native<GhosttyString Function(GhosttyKeyEvent)>()
+external GhosttyString ghostty_key_event_get_utf8(GhosttyKeyEvent event);
 
 /// Create a new key event instance.
 ///
@@ -1149,7 +1369,8 @@ external ffi.Pointer<ffi.Char> ghostty_key_event_get_utf8(
 /// ghostty_key_event_free() when no longer needed.
 ///
 /// @param allocator Pointer to the allocator to use for memory management, or NULL to use the default allocator
-/// @param event Pointer to store the created key event handle
+/// @param event Pointer to store the created key event handle (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, or an error code on failure
 ///
 /// @ingroup key
@@ -1170,81 +1391,139 @@ GhosttyResult ghostty_key_event_new(
 
 /// Set the key action (press, release, repeat).
 ///
-/// @param event The key event handle, must not be NULL
+/// @param event The key event handle
 /// @param action The action to set
+/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_INVALID_VALUE if `event` is
+/// NULL or `action` is not a GhosttyKeyAction value this version of the
+/// library knows. On error the event is not changed.
 ///
 /// @ingroup key
-@ffi.Native<ffi.Void Function(GhosttyKeyEvent, ffi.UnsignedInt)>(
+@ffi.Native<ffi.Int Function(GhosttyKeyEvent, ffi.UnsignedInt)>(
   symbol: 'ghostty_key_event_set_action',
 )
-external void _ghostty_key_event_set_action(GhosttyKeyEvent event, int action);
+external int _ghostty_key_event_set_action(GhosttyKeyEvent event, int action);
 
-void ghostty_key_event_set_action(
+GhosttyResult ghostty_key_event_set_action(
   GhosttyKeyEvent event,
   GhosttyKeyAction action,
 ) {
-  return _ghostty_key_event_set_action(event, action.value);
+  return GhosttyResult.fromValue(
+    _ghostty_key_event_set_action(event, action.value),
+  );
 }
 
 /// Set whether the key event is part of a composition sequence.
 ///
-/// @param event The key event handle, must not be NULL
+/// @param event The key event handle
 /// @param composing Whether the key event is part of a composition sequence
+/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_INVALID_VALUE if `event`
+/// is NULL. On error the event is not changed.
 ///
 /// @ingroup key
-@ffi.Native<ffi.Void Function(GhosttyKeyEvent, ffi.Bool)>()
-external void ghostty_key_event_set_composing(
+@ffi.Native<ffi.Int Function(GhosttyKeyEvent, ffi.Bool)>(
+  symbol: 'ghostty_key_event_set_composing',
+)
+external int _ghostty_key_event_set_composing(
   GhosttyKeyEvent event,
   bool composing,
 );
 
+GhosttyResult ghostty_key_event_set_composing(
+  GhosttyKeyEvent event,
+  bool composing,
+) {
+  return GhosttyResult.fromValue(
+    _ghostty_key_event_set_composing(event, composing),
+  );
+}
+
 /// Set the consumed modifiers bitmask.
 ///
-/// @param event The key event handle, must not be NULL
+/// @param event The key event handle
 /// @param consumed_mods The consumed modifiers bitmask to set
+/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_INVALID_VALUE if `event`
+/// is NULL. On error the event is not changed.
 ///
 /// @ingroup key
-@ffi.Native<ffi.Void Function(GhosttyKeyEvent, GhosttyMods)>()
-external void ghostty_key_event_set_consumed_mods(
+@ffi.Native<ffi.Int Function(GhosttyKeyEvent, GhosttyMods)>(
+  symbol: 'ghostty_key_event_set_consumed_mods',
+)
+external int _ghostty_key_event_set_consumed_mods(
   GhosttyKeyEvent event,
   int consumed_mods,
 );
 
+GhosttyResult ghostty_key_event_set_consumed_mods(
+  GhosttyKeyEvent event,
+  DartGhosttyMods consumed_mods,
+) {
+  return GhosttyResult.fromValue(
+    _ghostty_key_event_set_consumed_mods(event, consumed_mods),
+  );
+}
+
 /// Set the physical key code.
 ///
-/// @param event The key event handle, must not be NULL
+/// @param event The key event handle
 /// @param key The physical key code to set
+/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_INVALID_VALUE if `event` is
+/// NULL or `key` is not a GhosttyKey value this version of the
+/// library knows. On error the event is not changed.
 ///
 /// @ingroup key
-@ffi.Native<ffi.Void Function(GhosttyKeyEvent, ffi.UnsignedInt)>(
+@ffi.Native<ffi.Int Function(GhosttyKeyEvent, ffi.UnsignedInt)>(
   symbol: 'ghostty_key_event_set_key',
 )
-external void _ghostty_key_event_set_key(GhosttyKeyEvent event, int key);
+external int _ghostty_key_event_set_key(GhosttyKeyEvent event, int key);
 
-void ghostty_key_event_set_key(GhosttyKeyEvent event, GhosttyKey key) {
-  return _ghostty_key_event_set_key(event, key.value);
+GhosttyResult ghostty_key_event_set_key(GhosttyKeyEvent event, GhosttyKey key) {
+  return GhosttyResult.fromValue(_ghostty_key_event_set_key(event, key.value));
 }
 
 /// Set the modifier keys bitmask.
 ///
-/// @param event The key event handle, must not be NULL
+/// @param event The key event handle
 /// @param mods The modifier keys bitmask to set
+/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_INVALID_VALUE if `event`
+/// is NULL. On error the event is not changed.
 ///
 /// @ingroup key
-@ffi.Native<ffi.Void Function(GhosttyKeyEvent, GhosttyMods)>()
-external void ghostty_key_event_set_mods(GhosttyKeyEvent event, int mods);
+@ffi.Native<ffi.Int Function(GhosttyKeyEvent, GhosttyMods)>(
+  symbol: 'ghostty_key_event_set_mods',
+)
+external int _ghostty_key_event_set_mods(GhosttyKeyEvent event, int mods);
+
+GhosttyResult ghostty_key_event_set_mods(
+  GhosttyKeyEvent event,
+  DartGhosttyMods mods,
+) {
+  return GhosttyResult.fromValue(_ghostty_key_event_set_mods(event, mods));
+}
 
 /// Set the unshifted Unicode codepoint.
 ///
-/// @param event The key event handle, must not be NULL
+/// @param event The key event handle
 /// @param codepoint The unshifted Unicode codepoint to set
+/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_INVALID_VALUE if `event`
+/// is NULL. On error the event is not changed.
 ///
 /// @ingroup key
-@ffi.Native<ffi.Void Function(GhosttyKeyEvent, ffi.Uint32)>()
-external void ghostty_key_event_set_unshifted_codepoint(
+@ffi.Native<ffi.Int Function(GhosttyKeyEvent, ffi.Uint32)>(
+  symbol: 'ghostty_key_event_set_unshifted_codepoint',
+)
+external int _ghostty_key_event_set_unshifted_codepoint(
   GhosttyKeyEvent event,
   int codepoint,
 );
+
+GhosttyResult ghostty_key_event_set_unshifted_codepoint(
+  GhosttyKeyEvent event,
+  int codepoint,
+) {
+  return GhosttyResult.fromValue(
+    _ghostty_key_event_set_unshifted_codepoint(event, codepoint),
+  );
+}
 
 /// Set the UTF-8 text generated by the key for the current keyboard layout.
 ///
@@ -1252,24 +1531,49 @@ external void ghostty_key_event_set_unshifted_codepoint(
 /// The encoder derives modifier sequences from the logical key and mods
 /// bitmask, not from this text. Do not pass C0 control characters
 /// (U+0000-U+001F, U+007F) or platform function key codes (e.g. macOS PUA
-/// U+F700-U+F8FF); pass NULL instead and let the encoder use the logical key.
+/// U+F700-U+F8FF). For those keys, pass an empty string and the encoder will
+/// use the logical key instead.
 ///
-/// The key event does NOT take ownership of the text pointer. The caller
-/// must ensure the string remains valid for the lifetime needed by the event.
+/// A string with a length of zero clears the text. The library does not read
+/// its pointer, so the pointer may be NULL.
 ///
-/// @param event The key event handle, must not be NULL
-/// @param utf8 The UTF-8 text to set (or NULL for empty)
-/// @param len Length of the UTF-8 text in bytes
+/// The key event does not copy the text. The bytes must stay valid until the
+/// event is freed or its text is set again. String literals and buffers that
+/// outlive the event are both fine.
+///
+/// @code{.c}
+/// // Set the text for a key that produced "a".
+/// const char *text = "a";
+/// GhosttyString utf8 = {
+/// .ptr = (const uint8_t *)text,
+/// .len = strlen(text),
+/// };
+/// GhosttyResult result = ghostty_key_event_set_utf8(event, utf8);
+///
+/// // Clear the text, for example for a function key.
+/// result = ghostty_key_event_set_utf8(event, (GhosttyString){0});
+/// @endcode
+///
+/// @param event The key event handle
+/// @param utf8 The UTF-8 text to set. It does not need to be null-terminated.
+/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_INVALID_VALUE if `event`
+/// is NULL. On error the event is not changed.
 ///
 /// @ingroup key
-@ffi.Native<
-  ffi.Void Function(GhosttyKeyEvent, ffi.Pointer<ffi.Char>, ffi.Size)
->()
-external void ghostty_key_event_set_utf8(
+@ffi.Native<ffi.Int Function(GhosttyKeyEvent, GhosttyString)>(
+  symbol: 'ghostty_key_event_set_utf8',
+)
+external int _ghostty_key_event_set_utf8(
   GhosttyKeyEvent event,
-  ffi.Pointer<ffi.Char> utf8,
-  int len,
+  GhosttyString utf8,
 );
+
+GhosttyResult ghostty_key_event_set_utf8(
+  GhosttyKeyEvent event,
+  GhosttyString utf8,
+) {
+  return GhosttyResult.fromValue(_ghostty_key_event_set_utf8(event, utf8));
+}
 
 /// Advance playing animations and get the time of the next frame.
 ///
@@ -1278,8 +1582,8 @@ external void ghostty_key_event_set_utf8(
 /// arrive late, playback slows down rather than skipping frames.
 ///
 /// Images that moved to a new frame get a new
-/// @ref GHOSTTY_KITTY_IMAGE_DATA_GENERATION, and their
-/// @ref GHOSTTY_KITTY_IMAGE_DATA_DATA_PTR returns the new frame's pixels.
+/// @ref GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_GENERATION, and their
+/// @ref GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS returns the new frame's pixels.
 ///
 /// Time is measured in milliseconds on a clock you choose, such as the
 /// time since your application started. The clock must only move
@@ -1293,17 +1597,18 @@ external void ghostty_key_event_set_utf8(
 /// The @ref GhosttyKittyGraphics handle itself stays valid.
 ///
 /// Call this once each time you prepare a frame to draw, not in a loop.
-/// The "Animation" section of @ref kitty_graphics explains how to
+/// @ref guide-images-animation explains how to
 /// schedule redraws with the returned time and includes an example.
 ///
-/// @param graphics The kitty graphics handle
+/// @param graphics The kitty graphics handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param now_ms The current time in milliseconds
 /// @param[out] next_ms Set to the time the next frame is due, in
 /// milliseconds on the same clock as `now_ms`. Only written when the
 /// function returns GHOSTTY_SUCCESS.
 /// @return GHOSTTY_SUCCESS if an animation is playing and `next_ms` was
-/// set, GHOSTTY_NO_VALUE if nothing is playing or Kitty graphics are
-/// disabled at build time, GHOSTTY_INVALID_VALUE if `next_ms` is NULL
+/// set, GHOSTTY_NO_VALUE if nothing is playing, GHOSTTY_UNSUPPORTED if
+/// Kitty graphics are disabled at build time, GHOSTTY_INVALID_VALUE if
+/// `next_ms` is NULL
 ///
 /// @ingroup kitty_graphics
 @ffi.Native<
@@ -1330,12 +1635,14 @@ GhosttyResult ghostty_kitty_graphics_animation_tick(
 /// The output pointer must be of the appropriate type for the requested
 /// data kind.
 ///
-/// Returns GHOSTTY_NO_VALUE when Kitty graphics are disabled at build time.
+/// Returns GHOSTTY_UNSUPPORTED when Kitty graphics are disabled at build time.
 ///
-/// @param graphics The kitty graphics handle
+/// @param graphics The kitty graphics handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param data The type of data to extract
 /// @param[out] out Pointer to store the extracted data
-/// @return GHOSTTY_SUCCESS on success
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if `out` is
+/// NULL, or GHOSTTY_UNSUPPORTED if `data` is not known to this version
+/// of the library or Kitty graphics are disabled at build time
 ///
 /// @ingroup kitty_graphics
 @ffi.Native<
@@ -1362,7 +1669,7 @@ GhosttyResult ghostty_kitty_graphics_get(
 /// Returns NULL if no image with the given ID exists or if Kitty graphics
 /// are disabled at build time.
 ///
-/// @param graphics The kitty graphics handle
+/// @param graphics The kitty graphics handle (NULL returns NULL)
 /// @param image_id The image ID to look up
 /// @return An opaque image handle, or NULL if not found
 ///
@@ -1383,7 +1690,9 @@ external GhosttyKittyGraphicsImage ghostty_kitty_graphics_image(
 /// @param image The image handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param data The data kind to query
 /// @param[out] out Pointer to receive the queried value
-/// @return GHOSTTY_SUCCESS on success
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if `out` is
+/// NULL, or GHOSTTY_UNSUPPORTED if `data` is not known to this version
+/// of the library or Kitty graphics are disabled at build time
 ///
 /// @ingroup kitty_graphics
 @ffi.Native<
@@ -1411,9 +1720,11 @@ GhosttyResult ghostty_kitty_graphics_image_get(
 
 /// Get multiple data fields from a Kitty graphics image in a single call.
 ///
-/// This is an optimization over calling ghostty_kitty_graphics_image_get()
-/// repeatedly, particularly useful in environments with high per-call
-/// overhead such as FFI or Cgo.
+/// Use this when each call into the library is expensive, for example from
+/// WebAssembly or from another language through its foreign function
+/// interface. It reads every key in one call. From C in the same process it
+/// costs the same as calling ghostty_kitty_graphics_image_get() once per key,
+/// so use whichever reads better.
 ///
 /// Each element in the keys array specifies a data kind, and the
 /// corresponding element in the values array receives the result.
@@ -1431,7 +1742,9 @@ GhosttyResult ghostty_kitty_graphics_image_get(
 /// documented output type)
 /// @param[out] out_written On return, receives the number of values
 /// successfully written (may be NULL)
-/// @return GHOSTTY_SUCCESS if all queries succeed
+/// @return GHOSTTY_SUCCESS if every key succeeds. Otherwise the result of the
+/// first key that failed, for example GHOSTTY_UNSUPPORTED for a key
+/// that is not known to this version of the library.
 ///
 /// @ingroup kitty_graphics
 @ffi.Native<
@@ -1477,8 +1790,10 @@ GhosttyResult ghostty_kitty_graphics_image_get_multi(
 /// @param iterator The iterator handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param data The data kind to query
 /// @param[out] out Pointer to receive the queried value
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if the
-/// iterator is NULL or not positioned on a placement
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if the iterator is
+/// NULL or not positioned on a placement or `out` is NULL, or
+/// GHOSTTY_UNSUPPORTED if `data` is not known to this version of the
+/// library
 ///
 /// @ingroup kitty_graphics
 @ffi.Native<
@@ -1506,9 +1821,11 @@ GhosttyResult ghostty_kitty_graphics_placement_get(
 
 /// Get multiple data fields from the current placement in a single call.
 ///
-/// This is an optimization over calling ghostty_kitty_graphics_placement_get()
-/// repeatedly, particularly useful in environments with high per-call
-/// overhead such as FFI or Cgo.
+/// Use this when each call into the library is expensive, for example from
+/// WebAssembly or from another language through its foreign function
+/// interface. It reads every key in one call. From C in the same process it
+/// costs the same as calling ghostty_kitty_graphics_placement_get() once per
+/// key, so use whichever reads better.
 ///
 /// Each element in the keys array specifies a data kind, and the
 /// corresponding element in the values array receives the result.
@@ -1526,7 +1843,9 @@ GhosttyResult ghostty_kitty_graphics_placement_get(
 /// documented output type)
 /// @param[out] out_written On return, receives the number of values
 /// successfully written (may be NULL)
-/// @return GHOSTTY_SUCCESS if all queries succeed
+/// @return GHOSTTY_SUCCESS if every key succeeds. Otherwise the result of the
+/// first key that failed, for example GHOSTTY_UNSUPPORTED for a key
+/// that is not known to this version of the library.
 ///
 /// @ingroup kitty_graphics
 @ffi.Native<
@@ -1576,9 +1895,9 @@ GhosttyResult ghostty_kitty_graphics_placement_get_multi(
 /// @param terminal The terminal handle
 /// @param[out] out_cols On success, receives the number of columns
 /// @param[out] out_rows On success, receives the number of rows
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if any handle
-/// is NULL or the iterator is not positioned, GHOSTTY_NO_VALUE when
-/// Kitty graphics are disabled
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if any handle or output pointer
+/// is NULL or the iterator is not positioned, GHOSTTY_UNSUPPORTED
+/// when Kitty graphics are disabled at build time
 ///
 /// @ingroup kitty_graphics
 @ffi.Native<
@@ -1635,7 +1954,7 @@ external void ghostty_kitty_graphics_placement_iterator_free(
 /// @param allocator Pointer to allocator, or NULL to use the default allocator
 /// @param[out] out_iterator On success, receives the created iterator handle
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_MEMORY on allocation
-/// failure
+/// failure, GHOSTTY_INVALID_VALUE if @p out_iterator is NULL
 ///
 /// @ingroup kitty_graphics
 @ffi.Native<
@@ -1660,18 +1979,19 @@ GhosttyResult ghostty_kitty_graphics_placement_iterator_new(
 
 /// Set an option on a placement iterator.
 ///
-/// Use GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPTION_LAYER with a
-/// GhosttyKittyPlacementLayer value to filter placements by z-layer.
-/// The filter is applied during iteration: ghostty_kitty_graphics_placement_next()
-/// will skip placements that do not match the configured layer.
-///
-/// The default layer is GHOSTTY_KITTY_PLACEMENT_LAYER_ALL (no filtering).
+/// Use GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPT_LAYER to visit only
+/// the placements in some layers. ghostty_kitty_graphics_placement_next()
+/// then skips every placement outside those layers. By default, the
+/// iterator visits every placement.
 ///
 /// @param iterator The iterator handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param option The option to set
-/// @param value Pointer to the value (type depends on option; NULL returns
-/// GHOSTTY_INVALID_VALUE)
-/// @return GHOSTTY_SUCCESS on success
+/// @param value Pointer to the value. Its type depends on the option. NULL
+/// resets the option to its default.
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if the value is
+/// out of range, or GHOSTTY_UNSUPPORTED if `option` is not known to
+/// this version of the library or Kitty graphics are disabled at
+/// build time
 ///
 /// @ingroup kitty_graphics
 @ffi.Native<
@@ -1727,9 +2047,9 @@ external bool ghostty_kitty_graphics_placement_next(
 /// @param terminal The terminal handle
 /// @param[out] out_width On success, receives the width in pixels
 /// @param[out] out_height On success, receives the height in pixels
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if any handle
-/// is NULL or the iterator is not positioned, GHOSTTY_NO_VALUE when
-/// Kitty graphics are disabled
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if any handle or output pointer
+/// is NULL or the iterator is not positioned, GHOSTTY_UNSUPPORTED
+/// when Kitty graphics are disabled at build time
 ///
 /// @ingroup kitty_graphics
 @ffi.Native<
@@ -1773,14 +2093,15 @@ GhosttyResult ghostty_kitty_graphics_placement_pixel_size(
 /// cell/pixel geometry to calculate the bounding rectangle. Virtual
 /// placements (unicode placeholders) return GHOSTTY_NO_VALUE.
 ///
-/// @param terminal The terminal handle
-/// @param image The image handle for this placement's image
 /// @param iterator The placement iterator positioned on a placement
+/// @param image The image handle for this placement's image
+/// @param terminal The terminal handle
 /// @param[out] out_selection On success, receives the bounding rectangle
 /// as a selection with rectangle=true
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if any handle
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if any handle or output pointer
 /// is NULL or the iterator is not positioned, GHOSTTY_NO_VALUE for
-/// virtual placements or when Kitty graphics are disabled
+/// virtual placements, GHOSTTY_UNSUPPORTED when Kitty graphics are
+/// disabled at build time
 ///
 /// @ingroup kitty_graphics
 @ffi.Native<
@@ -1823,8 +2144,8 @@ GhosttyResult ghostty_kitty_graphics_placement_rect(
 /// This is for inspecting the storage. To draw, use the render state's
 /// image list instead. It gives the same values for every image on
 /// screen, including virtual placements and placements relative to them.
-/// If you draw from both, images are drawn twice. See "Drawing Images"
-/// in the @ref kitty_graphics documentation.
+/// If you draw from both, images are drawn twice. See
+/// @ref guide-images-drawing.
 ///
 /// The call succeeds even when the placement isn't in the viewport.
 /// Check `viewport_visible` before using `viewport_col` and
@@ -1834,10 +2155,10 @@ GhosttyResult ghostty_kitty_graphics_placement_rect(
 /// @param image The image of this placement
 /// @param terminal The terminal the storage belongs to
 /// @param[out] out_info Receives the geometry
-/// @return GHOSTTY_SUCCESS on success. GHOSTTY_INVALID_VALUE if any
-/// handle or `out_info` is NULL, the iterator is not on a
+/// @return GHOSTTY_SUCCESS on success. GHOSTTY_INVALID_VALUE if any handle or output pointer or `out_info` is NULL, the iterator is not on a
 /// placement, or `out_info->size` is too small.
-/// GHOSTTY_NO_VALUE if Kitty graphics are disabled at build time.
+/// GHOSTTY_UNSUPPORTED if Kitty graphics are disabled at build
+/// time.
 ///
 /// @ingroup kitty_graphics
 @ffi.Native<
@@ -1884,8 +2205,7 @@ GhosttyResult ghostty_kitty_graphics_placement_render_info(
 /// @param[out] out_y Source rect y origin in pixels
 /// @param[out] out_width Source rect width in pixels
 /// @param[out] out_height Source rect height in pixels
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if any
-/// handle is NULL or the iterator is not positioned
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if any handle or output pointer is NULL or the iterator is not positioned
 ///
 /// @ingroup kitty_graphics
 @ffi.Native<
@@ -1934,7 +2254,7 @@ GhosttyResult ghostty_kitty_graphics_placement_source_rect(
 /// image list instead. It positions every image on screen, including
 /// virtual placements and placements relative to them, and covers
 /// overscan rows. If you draw from both, images are drawn twice. See
-/// "Drawing Images" in the @ref kitty_graphics documentation.
+/// @ref guide-images-drawing.
 ///
 /// The row is negative when the top of the placement scrolled above the
 /// viewport. For example, an image 4 rows tall that scrolled up by 2
@@ -1949,9 +2269,10 @@ GhosttyResult ghostty_kitty_graphics_placement_source_rect(
 /// negative
 /// @return GHOSTTY_SUCCESS if any part of the placement is in the
 /// viewport. GHOSTTY_NO_VALUE if it is entirely outside the
-/// viewport, if it is a virtual placement or relative to one, or
-/// if Kitty graphics are disabled at build time.
-/// GHOSTTY_INVALID_VALUE if any handle is NULL or the iterator is
+/// viewport or if it is a virtual placement or relative to one.
+/// GHOSTTY_UNSUPPORTED if Kitty graphics are disabled at build
+/// time.
+/// GHOSTTY_INVALID_VALUE if any handle or output pointer is NULL or the iterator is
 /// not on a placement.
 ///
 /// @ingroup kitty_graphics
@@ -1997,23 +2318,29 @@ GhosttyResult ghostty_kitty_graphics_placement_viewport_pos(
 /// - DEC private mode: CSI ? Ps1 ; Ps2 $ y
 /// - ANSI mode:        CSI Ps1 ; Ps2 $ y
 ///
-/// If the buffer is too small, the function returns GHOSTTY_OUT_OF_SPACE
-/// and writes the required buffer size to @p out_written. The caller can
-/// then retry with a sufficiently sized buffer.
+/// If @p buf is too small, this returns GHOSTTY_OUT_OF_SPACE and sets
+/// @p out_written to the size needed. The buffer may then hold part of the
+/// sequence, which you should discard. To get the size without encoding
+/// anything, pass NULL for @p buf and 0 for @p buf_len.
+///
+/// @snippet c-vt-modes/src/main.c modes-decrpm
+///
+/// Full program: @ref c-vt-modes/src/main.c
 ///
 /// @param mode The mode identifying the mode to report on
 /// @param state The report state for this mode
-/// @param buf Output buffer to write the encoded sequence into (may be NULL)
-/// @param buf_len Size of the output buffer in bytes
-/// @param[out] out_written On success, the number of bytes written. On
-/// GHOSTTY_OUT_OF_SPACE, the required buffer size.
+/// @param buf Buffer to write the sequence into. May be NULL if @p buf_len
+/// is 0.
+/// @param buf_len Size of @p buf in bytes
+/// @param[out] out_written The number of bytes written, or the size needed
+/// if the result is GHOSTTY_OUT_OF_SPACE
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_SPACE if the buffer
-/// is too small
+/// is too small, or GHOSTTY_INVALID_VALUE if @p out_written is NULL
 @ffi.Native<
   ffi.Int Function(
     GhosttyMode,
     ffi.UnsignedInt,
-    ffi.Pointer<ffi.Char>,
+    ffi.Pointer<ffi.Uint8>,
     ffi.Size,
     ffi.Pointer<ffi.Size>,
   )
@@ -2021,7 +2348,7 @@ GhosttyResult ghostty_kitty_graphics_placement_viewport_pos(
 external int _ghostty_mode_report_encode(
   int mode,
   int state,
-  ffi.Pointer<ffi.Char> buf,
+  ffi.Pointer<ffi.Uint8> buf,
   int buf_len,
   ffi.Pointer<ffi.Size> out_written,
 );
@@ -2029,7 +2356,7 @@ external int _ghostty_mode_report_encode(
 GhosttyResult ghostty_mode_report_encode(
   DartGhosttyMode mode,
   GhosttyModeReportState state,
-  ffi.Pointer<ffi.Char> buf,
+  ffi.Pointer<ffi.Uint8> buf,
   int buf_len,
   ffi.Pointer<ffi.Size> out_written,
 ) {
@@ -2041,16 +2368,34 @@ GhosttyResult ghostty_mode_report_encode(
 /// Encode a mouse event into a terminal escape sequence.
 ///
 /// Not all mouse events produce output. In such cases this returns
-/// GHOSTTY_SUCCESS with out_len set to 0.
+/// GHOSTTY_SUCCESS with @p out_written set to 0.
 ///
-/// If the output buffer is too small, this returns GHOSTTY_OUT_OF_SPACE
-/// and out_len contains the required size.
+/// If @p buf is too small, this returns GHOSTTY_OUT_OF_SPACE and sets
+/// @p out_written to the size needed. The buffer may then hold part of the
+/// sequence, which you should discard. To get the size without encoding
+/// anything, pass NULL for @p buf and 0 for @p buf_len. An event with no
+/// output still returns GHOSTTY_SUCCESS in that case, because it needs no
+/// space.
 ///
-/// @param encoder The encoder handle, must not be NULL
-/// @param event The mouse event to encode, must not be NULL
-/// @param out_buf Buffer to write encoded bytes to, or NULL to query required size
-/// @param out_buf_size Size of out_buf in bytes
-/// @param out_len Pointer to store bytes written (or required bytes on failure)
+/// A 128-byte buffer is enough for typical events:
+///
+/// @code{.c}
+/// uint8_t buf[128];
+/// size_t written = 0;
+/// if (ghostty_mouse_encoder_encode(encoder, event, buf, sizeof(buf),
+/// &written) == GHOSTTY_SUCCESS &&
+/// written > 0) {
+/// write(pty_fd, buf, written);
+/// }
+/// @endcode
+///
+/// @param encoder The encoder handle (NULL returns GHOSTTY_INVALID_VALUE)
+/// @param event The mouse event to encode (NULL returns GHOSTTY_INVALID_VALUE)
+/// @param buf Buffer to write the sequence into. May be NULL if @p buf_len
+/// is 0.
+/// @param buf_len Size of @p buf in bytes
+/// @param[out] out_written The number of bytes written, or the size needed
+/// if the result is GHOSTTY_OUT_OF_SPACE. NULL returns GHOSTTY_INVALID_VALUE.
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_SPACE if buffer is too small,
 /// or another error code
 ///
@@ -2059,7 +2404,7 @@ GhosttyResult ghostty_mode_report_encode(
   ffi.Int Function(
     GhosttyMouseEncoder,
     GhosttyMouseEvent,
-    ffi.Pointer<ffi.Char>,
+    ffi.Pointer<ffi.Uint8>,
     ffi.Size,
     ffi.Pointer<ffi.Size>,
   )
@@ -2067,26 +2412,20 @@ GhosttyResult ghostty_mode_report_encode(
 external int _ghostty_mouse_encoder_encode(
   GhosttyMouseEncoder encoder,
   GhosttyMouseEvent event,
-  ffi.Pointer<ffi.Char> out_buf,
-  int out_buf_size,
-  ffi.Pointer<ffi.Size> out_len,
+  ffi.Pointer<ffi.Uint8> buf,
+  int buf_len,
+  ffi.Pointer<ffi.Size> out_written,
 );
 
 GhosttyResult ghostty_mouse_encoder_encode(
   GhosttyMouseEncoder encoder,
   GhosttyMouseEvent event,
-  ffi.Pointer<ffi.Char> out_buf,
-  int out_buf_size,
-  ffi.Pointer<ffi.Size> out_len,
+  ffi.Pointer<ffi.Uint8> buf,
+  int buf_len,
+  ffi.Pointer<ffi.Size> out_written,
 ) {
   return GhosttyResult.fromValue(
-    _ghostty_mouse_encoder_encode(
-      encoder,
-      event,
-      out_buf,
-      out_buf_size,
-      out_len,
-    ),
+    _ghostty_mouse_encoder_encode(encoder, event, buf, buf_len, out_written),
   );
 }
 
@@ -2101,7 +2440,8 @@ external void ghostty_mouse_encoder_free(GhosttyMouseEncoder encoder);
 /// Create a new mouse encoder instance.
 ///
 /// @param allocator Pointer to allocator, or NULL to use the default allocator
-/// @param encoder Pointer to store the created encoder handle
+/// @param encoder Pointer to store the created encoder handle (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, or an error code on failure
 ///
 /// @ingroup mouse
@@ -2129,36 +2469,61 @@ GhosttyResult ghostty_mouse_encoder_new(
 ///
 /// This clears motion deduplication state (last tracked cell).
 ///
-/// @param encoder The encoder handle (may be NULL)
+/// @param encoder The encoder handle
+/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_INVALID_VALUE if `encoder`
+/// is NULL.
 ///
 /// @ingroup mouse
-@ffi.Native<ffi.Void Function(GhosttyMouseEncoder)>()
-external void ghostty_mouse_encoder_reset(GhosttyMouseEncoder encoder);
+@ffi.Native<ffi.Int Function(GhosttyMouseEncoder)>(
+  symbol: 'ghostty_mouse_encoder_reset',
+)
+external int _ghostty_mouse_encoder_reset(GhosttyMouseEncoder encoder);
+
+GhosttyResult ghostty_mouse_encoder_reset(GhosttyMouseEncoder encoder) {
+  return GhosttyResult.fromValue(_ghostty_mouse_encoder_reset(encoder));
+}
 
 /// Set an option on the mouse encoder.
 ///
-/// A null pointer value does nothing. It does not reset to defaults.
+/// Passing NULL for `value` resets the option to its default, the same
+/// value a new encoder starts with. Each option's default is listed on
+/// GhosttyMouseEncoderOption. A reset works like setting the default
+/// yourself. If the option already has its default, nothing changes.
 ///
-/// @param encoder The encoder handle, must not be NULL
+/// @code{.c}
+/// GhosttyMouseFormat format = GHOSTTY_MOUSE_FORMAT_SGR;
+/// GhosttyResult result = ghostty_mouse_encoder_set(
+/// encoder, GHOSTTY_MOUSE_ENCODER_OPT_FORMAT, &format);
+/// @endcode
+///
+/// @param encoder The encoder handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param option The option to set
-/// @param value Pointer to option value (type depends on option)
+/// @param value Pointer to option value (type depends on option), or NULL to
+/// reset the option to its default
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if `encoder` is
+/// NULL or the value is not valid (an unknown tracking mode or
+/// format, or a size that is too small or has a zero cell
+/// dimension), or GHOSTTY_UNSUPPORTED if `option` is not known to
+/// this version of the library
 ///
 /// @ingroup mouse
 @ffi.Native<
-  ffi.Void Function(GhosttyMouseEncoder, ffi.UnsignedInt, ffi.Pointer<ffi.Void>)
->(symbol: 'ghostty_mouse_encoder_setopt')
-external void _ghostty_mouse_encoder_setopt(
+  ffi.Int Function(GhosttyMouseEncoder, ffi.UnsignedInt, ffi.Pointer<ffi.Void>)
+>(symbol: 'ghostty_mouse_encoder_set')
+external int _ghostty_mouse_encoder_set(
   GhosttyMouseEncoder encoder,
   int option,
   ffi.Pointer<ffi.Void> value,
 );
 
-void ghostty_mouse_encoder_setopt(
+GhosttyResult ghostty_mouse_encoder_set(
   GhosttyMouseEncoder encoder,
   GhosttyMouseEncoderOption option,
   ffi.Pointer<ffi.Void> value,
 ) {
-  return _ghostty_mouse_encoder_setopt(encoder, option.value, value);
+  return GhosttyResult.fromValue(
+    _ghostty_mouse_encoder_set(encoder, option.value, value),
+  );
 }
 
 /// Set encoder options from a terminal's current state.
@@ -2166,25 +2531,52 @@ void ghostty_mouse_encoder_setopt(
 /// This sets tracking mode and output format from terminal state.
 /// It does not modify size or any-button state.
 ///
-/// @param encoder The encoder handle, must not be NULL
-/// @param terminal The terminal handle, must not be NULL
+/// If the terminal's tracking mode or format differs from the encoder's,
+/// the encoder also forgets the cell remembered by
+/// GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL, so the next motion event is
+/// written even if it's in that cell. If neither differs, the encoder keeps
+/// the remembered cell. You can call this before every event.
+///
+/// @param encoder The encoder handle
+/// @param terminal The terminal handle
+/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_INVALID_VALUE if `encoder`
+/// or `terminal` is NULL. On error the encoder is not changed.
 ///
 /// @ingroup mouse
-@ffi.Native<ffi.Void Function(GhosttyMouseEncoder, GhosttyTerminal)>()
-external void ghostty_mouse_encoder_setopt_from_terminal(
+@ffi.Native<ffi.Int Function(GhosttyMouseEncoder, GhosttyTerminal)>(
+  symbol: 'ghostty_mouse_encoder_set_from_terminal',
+)
+external int _ghostty_mouse_encoder_set_from_terminal(
   GhosttyMouseEncoder encoder,
   GhosttyTerminal terminal,
 );
+
+GhosttyResult ghostty_mouse_encoder_set_from_terminal(
+  GhosttyMouseEncoder encoder,
+  GhosttyTerminal terminal,
+) {
+  return GhosttyResult.fromValue(
+    _ghostty_mouse_encoder_set_from_terminal(encoder, terminal),
+  );
+}
 
 /// Clear the event button.
 ///
 /// This sets the event button to "none".
 ///
-/// @param event The event handle, must not be NULL
+/// @param event The event handle
+/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_INVALID_VALUE if `event`
+/// is NULL. On error the event is not changed.
 ///
 /// @ingroup mouse
-@ffi.Native<ffi.Void Function(GhosttyMouseEvent)>()
-external void ghostty_mouse_event_clear_button(GhosttyMouseEvent event);
+@ffi.Native<ffi.Int Function(GhosttyMouseEvent)>(
+  symbol: 'ghostty_mouse_event_clear_button',
+)
+external int _ghostty_mouse_event_clear_button(GhosttyMouseEvent event);
+
+GhosttyResult ghostty_mouse_event_clear_button(GhosttyMouseEvent event) {
+  return GhosttyResult.fromValue(_ghostty_mouse_event_clear_button(event));
+}
 
 /// Free a mouse event instance.
 ///
@@ -2196,8 +2588,8 @@ external void ghostty_mouse_event_free(GhosttyMouseEvent event);
 
 /// Get the event action.
 ///
-/// @param event The event handle, must not be NULL
-/// @return The event action
+/// @param event The event handle
+/// @return The event action, or GHOSTTY_MOUSE_ACTION_PRESS if `event` is NULL
 ///
 /// @ingroup mouse
 @ffi.Native<ffi.UnsignedInt Function(GhosttyMouseEvent)>(
@@ -2211,23 +2603,54 @@ GhosttyMouseAction ghostty_mouse_event_get_action(GhosttyMouseEvent event) {
 
 /// Get the event button.
 ///
-/// @param event The event handle, must not be NULL
-/// @param out_button Output pointer for the button value (may be NULL)
-/// @return true if a button is set, false if no button is set
+/// A new event has no button, and ghostty_mouse_event_clear_button() removes
+/// the button from an event. Having no button is normal, for example when
+/// the mouse moves with no button held. It is not an error, so check for
+/// GHOSTTY_NO_VALUE separately:
+///
+/// @code{.c}
+/// GhosttyMouseButton button;
+/// switch (ghostty_mouse_event_get_button(event, &button)) {
+/// case GHOSTTY_SUCCESS:
+/// // `button` holds the event's button.
+/// break;
+/// case GHOSTTY_NO_VALUE:
+/// // The event has no button. `button` was not written.
+/// break;
+/// default:
+/// // `event` or the output pointer was NULL.
+/// break;
+/// }
+/// @endcode
+///
+/// @param event The event handle
+/// @param out_button Where to write the button. NULL returns GHOSTTY_INVALID_VALUE.
+/// @return GHOSTTY_SUCCESS if the event has a button, GHOSTTY_NO_VALUE if it
+/// has none, or GHOSTTY_INVALID_VALUE if `event` or `out_button` is
+/// NULL. `out_button` is written only on GHOSTTY_SUCCESS.
 ///
 /// @ingroup mouse
-@ffi.Native<
-  ffi.Bool Function(GhosttyMouseEvent, ffi.Pointer<ffi.UnsignedInt>)
->()
-external bool ghostty_mouse_event_get_button(
+@ffi.Native<ffi.Int Function(GhosttyMouseEvent, ffi.Pointer<ffi.UnsignedInt>)>(
+  symbol: 'ghostty_mouse_event_get_button',
+)
+external int _ghostty_mouse_event_get_button(
   GhosttyMouseEvent event,
   ffi.Pointer<ffi.UnsignedInt> out_button,
 );
 
+GhosttyResult ghostty_mouse_event_get_button(
+  GhosttyMouseEvent event,
+  ffi.Pointer<ffi.UnsignedInt> out_button,
+) {
+  return GhosttyResult.fromValue(
+    _ghostty_mouse_event_get_button(event, out_button),
+  );
+}
+
 /// Get keyboard modifiers held during the event.
 ///
-/// @param event The event handle, must not be NULL
-/// @return Modifier bitmask
+/// @param event The event handle
+/// @return Modifier bitmask, or 0 (no modifiers) if `event` is NULL
 ///
 /// @ingroup mouse
 @ffi.Native<GhosttyMods Function(GhosttyMouseEvent)>()
@@ -2235,8 +2658,8 @@ external int ghostty_mouse_event_get_mods(GhosttyMouseEvent event);
 
 /// Get the event position in surface-space pixels.
 ///
-/// @param event The event handle, must not be NULL
-/// @return The current event position
+/// @param event The event handle
+/// @return The current event position, or (0, 0) if `event` is NULL
 ///
 /// @ingroup mouse
 @ffi.Native<GhosttyMousePosition Function(GhosttyMouseEvent)>()
@@ -2247,7 +2670,8 @@ external GhosttyMousePosition ghostty_mouse_event_get_position(
 /// Create a new mouse event instance.
 ///
 /// @param allocator Pointer to allocator, or NULL to use the default allocator
-/// @param event Pointer to store the created event handle
+/// @param event Pointer to store the created event handle (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, or an error code on failure
 ///
 /// @ingroup mouse
@@ -2271,23 +2695,28 @@ GhosttyResult ghostty_mouse_event_new(
 
 /// Set the event action.
 ///
-/// @param event The event handle, must not be NULL
+/// @param event The event handle
 /// @param action The action to set
+/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_INVALID_VALUE if `event` is
+/// NULL or `action` is not a GhosttyMouseAction value this version of the
+/// library knows. On error the event is not changed.
 ///
 /// @ingroup mouse
-@ffi.Native<ffi.Void Function(GhosttyMouseEvent, ffi.UnsignedInt)>(
+@ffi.Native<ffi.Int Function(GhosttyMouseEvent, ffi.UnsignedInt)>(
   symbol: 'ghostty_mouse_event_set_action',
 )
-external void _ghostty_mouse_event_set_action(
+external int _ghostty_mouse_event_set_action(
   GhosttyMouseEvent event,
   int action,
 );
 
-void ghostty_mouse_event_set_action(
+GhosttyResult ghostty_mouse_event_set_action(
   GhosttyMouseEvent event,
   GhosttyMouseAction action,
 ) {
-  return _ghostty_mouse_event_set_action(event, action.value);
+  return GhosttyResult.fromValue(
+    _ghostty_mouse_event_set_action(event, action.value),
+  );
 }
 
 /// Set the event button.
@@ -2296,45 +2725,74 @@ void ghostty_mouse_event_set_action(
 /// To represent "no button" (for motion events), use
 /// ghostty_mouse_event_clear_button().
 ///
-/// @param event The event handle, must not be NULL
+/// @param event The event handle
 /// @param button The button to set
+/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_INVALID_VALUE if `event` is
+/// NULL or `button` is not a GhosttyMouseButton value this version of the
+/// library knows. On error the event is not changed.
 ///
 /// @ingroup mouse
-@ffi.Native<ffi.Void Function(GhosttyMouseEvent, ffi.UnsignedInt)>(
+@ffi.Native<ffi.Int Function(GhosttyMouseEvent, ffi.UnsignedInt)>(
   symbol: 'ghostty_mouse_event_set_button',
 )
-external void _ghostty_mouse_event_set_button(
+external int _ghostty_mouse_event_set_button(
   GhosttyMouseEvent event,
   int button,
 );
 
-void ghostty_mouse_event_set_button(
+GhosttyResult ghostty_mouse_event_set_button(
   GhosttyMouseEvent event,
   GhosttyMouseButton button,
 ) {
-  return _ghostty_mouse_event_set_button(event, button.value);
+  return GhosttyResult.fromValue(
+    _ghostty_mouse_event_set_button(event, button.value),
+  );
 }
 
 /// Set keyboard modifiers held during the event.
 ///
-/// @param event The event handle, must not be NULL
+/// @param event The event handle
 /// @param mods Modifier bitmask
+/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_INVALID_VALUE if `event`
+/// is NULL. On error the event is not changed.
 ///
 /// @ingroup mouse
-@ffi.Native<ffi.Void Function(GhosttyMouseEvent, GhosttyMods)>()
-external void ghostty_mouse_event_set_mods(GhosttyMouseEvent event, int mods);
+@ffi.Native<ffi.Int Function(GhosttyMouseEvent, GhosttyMods)>(
+  symbol: 'ghostty_mouse_event_set_mods',
+)
+external int _ghostty_mouse_event_set_mods(GhosttyMouseEvent event, int mods);
+
+GhosttyResult ghostty_mouse_event_set_mods(
+  GhosttyMouseEvent event,
+  DartGhosttyMods mods,
+) {
+  return GhosttyResult.fromValue(_ghostty_mouse_event_set_mods(event, mods));
+}
 
 /// Set the event position in surface-space pixels.
 ///
-/// @param event The event handle, must not be NULL
+/// @param event The event handle
 /// @param position The position to set
+/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_INVALID_VALUE if `event`
+/// is NULL. On error the event is not changed.
 ///
 /// @ingroup mouse
-@ffi.Native<ffi.Void Function(GhosttyMouseEvent, GhosttyMousePosition)>()
-external void ghostty_mouse_event_set_position(
+@ffi.Native<ffi.Int Function(GhosttyMouseEvent, GhosttyMousePosition)>(
+  symbol: 'ghostty_mouse_event_set_position',
+)
+external int _ghostty_mouse_event_set_position(
   GhosttyMouseEvent event,
   GhosttyMousePosition position,
 );
+
+GhosttyResult ghostty_mouse_event_set_position(
+  GhosttyMouseEvent event,
+  GhosttyMousePosition position,
+) {
+  return GhosttyResult.fromValue(
+    _ghostty_mouse_event_set_position(event, position),
+  );
+}
 
 /// Extract data from an OSC command.
 ///
@@ -2343,27 +2801,49 @@ external void ghostty_mouse_event_set_position(
 /// requested data kind. Valid command types, output types, and memory
 /// safety information are documented in the `GhosttyOscCommandData` enum.
 ///
-/// @param command The OSC command handle to query (may be NULL)
+/// Only GHOSTTY_SUCCESS writes to `out`. Every other result leaves it
+/// unchanged.
+///
+/// @code{.c}
+/// GhosttyString title;
+/// if (ghostty_osc_command_data(command,
+/// GHOSTTY_OSC_DATA_CHANGE_WINDOW_TITLE_STR,
+/// &title) == GHOSTTY_SUCCESS) {
+/// printf("title: %.*s\n", (int)title.len, (const char *)title.ptr);
+/// }
+/// @endcode
+///
+/// @param command The OSC command handle to query (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @param data The type of data to extract
 /// @param out Pointer to store the extracted data (type depends on data parameter)
-/// @return true if data extraction was successful, false otherwise
+/// @return
+/// - GHOSTTY_SUCCESS if the data was written to `out`.
+/// - GHOSTTY_NO_VALUE if the command has no data of this kind, for
+/// example asking a window title command for unknown content.
+/// - GHOSTTY_INVALID_VALUE if `command` or `out` is NULL, or `data` is
+/// GHOSTTY_OSC_DATA_INVALID.
+/// - GHOSTTY_UNSUPPORTED if `data` is not known to this version of the
+/// library.
 ///
 /// @ingroup osc
 @ffi.Native<
-  ffi.Bool Function(GhosttyOscCommand, ffi.UnsignedInt, ffi.Pointer<ffi.Void>)
+  ffi.Int Function(GhosttyOscCommand, ffi.UnsignedInt, ffi.Pointer<ffi.Void>)
 >(symbol: 'ghostty_osc_command_data')
-external bool _ghostty_osc_command_data(
+external int _ghostty_osc_command_data(
   GhosttyOscCommand command,
   int data,
   ffi.Pointer<ffi.Void> out,
 );
 
-bool ghostty_osc_command_data(
+GhosttyResult ghostty_osc_command_data(
   GhosttyOscCommand command,
   GhosttyOscCommandData data,
   ffi.Pointer<ffi.Void> out,
 ) {
-  return _ghostty_osc_command_data(command, data.value, out);
+  return GhosttyResult.fromValue(
+    _ghostty_osc_command_data(command, data.value, out),
+  );
 }
 
 /// Get the type of an OSC command.
@@ -2402,13 +2882,26 @@ GhosttyOscCommandType ghostty_osc_command_type(GhosttyOscCommand command) {
 /// If the program cancelled the sequence with CAN (0x18) or SUB (0x1A),
 /// pass that byte as the terminator. The sequence is then discarded and
 /// this returns NULL, whatever command it contained. This matches xterm.
-/// The "Ending a Sequence" section of the overview has an example.
+///
+/// @code{.c}
+/// // The program sent "ESC ] 2 ; hello" to set the window title, then
+/// // sent CAN instead of a terminator.
+/// const char* input = "2;hello";
+/// for (size_t i = 0; input[i] != '\0'; i++) {
+/// ghostty_osc_next(parser, (uint8_t)input[i]);
+/// }
+///
+/// GhosttyOscCommand command = ghostty_osc_end(parser, 0x18);
+/// // command is NULL, so the window title does not change.
+///
+/// ghostty_osc_reset(parser);
+/// @endcode
 ///
 /// The returned command handle is valid until the next call to any
 /// `ghostty_osc_*` function with the same parser instance with the exception
 /// of command introspection functions such as `ghostty_osc_command_type`.
 ///
-/// @param parser The parser handle, must not be null.
+/// @param parser The parser handle (NULL returns NULL)
 /// @param terminator The byte that ended the OSC sequence: 0x07 for BEL,
 /// 0x5C for ST, or 0x18 (CAN) or 0x1A (SUB) if it was cancelled
 /// @return Handle to the parsed OSC command, or NULL if the sequence is not
@@ -2439,7 +2932,8 @@ external void ghostty_osc_free(GhosttyOscParser parser);
 /// no longer needed.
 ///
 /// @param allocator Pointer to the allocator to use for memory management, or NULL to use the default allocator
-/// @param parser Pointer to store the created parser handle
+/// @param parser Pointer to store the created parser handle (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, or an error code on failure
 ///
 /// @ingroup osc
@@ -2467,7 +2961,7 @@ GhosttyResult ghostty_osc_new(
 /// When finished pumping the parser with bytes, call ghostty_osc_end
 /// to get the final result.
 ///
-/// @param parser The parser handle, must not be null.
+/// @param parser The parser handle (NULL does nothing)
 /// @param byte The next byte to parse
 ///
 /// @ingroup osc
@@ -2480,7 +2974,7 @@ external void ghostty_osc_next(GhosttyOscParser parser, int byte);
 /// and returning the parser to its initial state. This is useful for
 /// reusing a parser instance or recovering from parse errors.
 ///
-/// @param parser The parser handle to reset, must not be null.
+/// @param parser The parser handle to reset (NULL does nothing)
 ///
 /// @ingroup osc
 @ffi.Native<ffi.Void Function(GhosttyOscParser)>()
@@ -2499,8 +2993,9 @@ external void ghostty_osc_reset(GhosttyOscParser parser);
 /// @param parser The parser handle
 /// @param option The option to set
 /// @param value Pointer to the new value, or NULL to restore the default
-/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_INVALID_VALUE if the parser
-/// is NULL
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if the parser is
+/// NULL, or GHOSTTY_UNSUPPORTED if `option` is not known to this
+/// version of the library
 ///
 /// @ingroup osc
 @ffi.Native<
@@ -2532,9 +3027,29 @@ GhosttyResult ghostty_osc_set(
 /// encoded result (potentially with bracketed paste prefix/suffix) is
 /// written to the output buffer.
 ///
-/// If the output buffer is too small, the function returns
-/// GHOSTTY_OUT_OF_SPACE and sets the required size in @p out_written.
-/// The caller can then retry with a sufficiently sized buffer.
+/// If @p buf is too small, this returns GHOSTTY_OUT_OF_SPACE, sets
+/// @p out_written to the size needed, and leaves @p buf unchanged. To get
+/// the size first, pass NULL for @p buf and 0 for @p buf_len. An empty
+/// result needs no space, so empty input with @p bracketed false returns
+/// GHOSTTY_SUCCESS with @p out_written set to 0.
+///
+/// The function modifies @p data even when it returns GHOSTTY_OUT_OF_SPACE.
+/// Encoding the modified data again gives the same result, so you can retry
+/// with the same @p data and a larger buffer:
+///
+/// @code{.c}
+/// size_t needed = 0;
+/// GhosttyResult result = ghostty_paste_encode(data, data_len, bracketed,
+/// NULL, 0, &needed);
+/// if (result == GHOSTTY_OUT_OF_SPACE) {
+/// uint8_t *buf = malloc(needed);
+/// size_t written = 0;
+/// result = ghostty_paste_encode(data, data_len, bracketed, buf, needed,
+/// &written);
+/// if (result == GHOSTTY_SUCCESS) write(pty_fd, buf, written);
+/// free(buf);
+/// }
+/// @endcode
 ///
 /// This is the encoder ghostty_terminal_paste() uses for a text paste;
 /// use it directly when there is no terminal to paste into.
@@ -2542,18 +3057,19 @@ GhosttyResult ghostty_osc_set(
 /// @param data The paste data to encode (modified in place, may be NULL)
 /// @param data_len The length of the input data in bytes
 /// @param bracketed Whether bracketed paste mode is active
-/// @param buf Output buffer to write the encoded result into (may be NULL)
-/// @param buf_len Size of the output buffer in bytes
-/// @param[out] out_written On success, the number of bytes written. On
-/// GHOSTTY_OUT_OF_SPACE, the required buffer size.
+/// @param buf Buffer to write the encoded result into. May be NULL if
+/// @p buf_len is 0.
+/// @param buf_len Size of @p buf in bytes
+/// @param[out] out_written The number of bytes written, or the size needed
+/// if the result is GHOSTTY_OUT_OF_SPACE
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_SPACE if the buffer
-/// is too small
+/// is too small, or GHOSTTY_INVALID_VALUE if @p out_written is NULL
 @ffi.Native<
   ffi.Int Function(
     ffi.Pointer<ffi.Char>,
     ffi.Size,
     ffi.Bool,
-    ffi.Pointer<ffi.Char>,
+    ffi.Pointer<ffi.Uint8>,
     ffi.Size,
     ffi.Pointer<ffi.Size>,
   )
@@ -2562,7 +3078,7 @@ external int _ghostty_paste_encode(
   ffi.Pointer<ffi.Char> data,
   int data_len,
   bool bracketed,
-  ffi.Pointer<ffi.Char> buf,
+  ffi.Pointer<ffi.Uint8> buf,
   int buf_len,
   ffi.Pointer<ffi.Size> out_written,
 );
@@ -2571,7 +3087,7 @@ GhosttyResult ghostty_paste_encode(
   ffi.Pointer<ffi.Char> data,
   int data_len,
   bool bracketed,
-  ffi.Pointer<ffi.Char> buf,
+  ffi.Pointer<ffi.Uint8> buf,
   int buf_len,
   ffi.Pointer<ffi.Size> out_written,
 ) {
@@ -2594,7 +3110,7 @@ GhosttyResult ghostty_paste_encode(
 /// terminal-state-aware rule itself (line terminators are safe inside a
 /// bracketed paste); use this to apply the stricter rule on top.
 ///
-/// @param data The paste data to check (must not be NULL)
+/// @param data The paste data to check (NULL is the same as empty data)
 /// @param len The length of the data in bytes
 /// @return true if the data is safe to paste, false otherwise
 @ffi.Native<ffi.Bool Function(ffi.Pointer<ffi.Char>, ffi.Size)>()
@@ -2614,7 +3130,7 @@ external bool ghostty_paste_is_safe(ffi.Pointer<ffi.Char> data, int len);
 ///
 /// Work that doesn't require terminal access may be deferred to the end phase
 /// to keep this call (and therefore lock hold time) as short as possible.
-/// Callers must treat the render state as incomplete until
+/// You must treat the render state as incomplete until
 /// ghostty_render_state_end_update is called.
 ///
 /// This consumes terminal/screen dirty state in the same way as the internal
@@ -2706,9 +3222,11 @@ external void ghostty_render_state_free(GhosttyRenderState state);
 /// @param state The render state handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param data The data kind to query
 /// @param[out] out Pointer to receive the queried value
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if `state` or
-/// `out` is NULL, `data` is not a recognized enum value, or a sized
-/// output struct is smaller than `sizeof(size_t)`
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_NO_VALUE if `data` has no
+/// value right now, GHOSTTY_INVALID_VALUE if `state` or `out` is NULL
+/// or a sized output struct is smaller than its base layout, or
+/// GHOSTTY_UNSUPPORTED if `data` is not known to this version of the
+/// library
 ///
 /// @ingroup render
 @ffi.Native<
@@ -2732,6 +3250,12 @@ GhosttyResult ghostty_render_state_get(
 
 /// Get multiple data fields from a render state in a single call.
 ///
+/// Use this when each call into the library is expensive, for example from
+/// WebAssembly or from another language through its foreign function
+/// interface. It reads every key in one call. From C in the same process it
+/// costs the same as calling ghostty_render_state_get() once per key, so use
+/// whichever reads better.
+///
 /// Each element in the keys array specifies a data kind, and the
 /// corresponding element in the values array receives the result.
 ///
@@ -2746,7 +3270,9 @@ GhosttyResult ghostty_render_state_get(
 /// documented output type)
 /// @param[out] out_written On return, receives the number of values
 /// successfully written (may be NULL)
-/// @return GHOSTTY_SUCCESS if all queries succeed
+/// @return GHOSTTY_SUCCESS if every key succeeds. Otherwise the result of the
+/// first key that failed, for example GHOSTTY_UNSUPPORTED for a key
+/// that is not known to this version of the library.
 ///
 /// @ingroup render
 @ffi.Native<
@@ -2788,10 +3314,10 @@ GhosttyResult ghostty_render_state_get_multi(
 /// ghostty_render_state_image_iterator_next()
 /// @param data The value to read
 /// @param[out] out Pointer that receives the value
-/// @return GHOSTTY_SUCCESS on success. GHOSTTY_NO_VALUE if `data` only
-/// applies to another protocol. GHOSTTY_INVALID_VALUE if the
-/// iterator is NULL, is not on a placement, or `data` is not a
-/// valid value.
+/// @return GHOSTTY_SUCCESS on success. GHOSTTY_NO_VALUE if `data` only applies
+/// to another protocol. GHOSTTY_INVALID_VALUE if the iterator is NULL
+/// or is not on a placement. GHOSTTY_UNSUPPORTED if `data` is not known
+/// to this version of the library.
 ///
 /// @ingroup render
 @ffi.Native<
@@ -2820,8 +3346,13 @@ GhosttyResult ghostty_render_state_image_get(
 /// Read several values from the current placement of an image iterator in
 /// one call.
 ///
-/// This works like calling ghostty_render_state_image_get() once for each
-/// key. `values[i]` receives the value for `keys[i]`. The keys are read in
+/// Use this when each call into the library is expensive, for example from
+/// WebAssembly or from another language through its foreign function
+/// interface. It reads every key in one call. From C in the same process it
+/// costs the same as calling ghostty_render_state_image_get() once per key,
+/// so use whichever reads better.
+///
+/// `values[i]` receives the value for `keys[i]`. The keys are read in
 /// order, and reading stops at the first error.
 ///
 /// @param iterator The iterator handle, moved to a placement with
@@ -2831,8 +3362,9 @@ GhosttyResult ghostty_render_state_image_get(
 /// @param values Output pointers, one for each key
 /// @param[out] out_written If not NULL, receives the number of values
 /// written before any error
-/// @return GHOSTTY_SUCCESS if every value was written, otherwise the
-/// error from the first value that failed
+/// @return GHOSTTY_SUCCESS if every key succeeds. Otherwise the result of the
+/// first key that failed, for example GHOSTTY_UNSUPPORTED for a key
+/// that is not known to this version of the library.
 ///
 /// @ingroup render
 @ffi.Native<
@@ -2885,13 +3417,13 @@ external void ghostty_render_state_image_iterator_free(
 /// The iterator starts out empty. Fill it from a render state with
 /// ghostty_render_state_get() and GHOSTTY_RENDER_STATE_DATA_IMAGE_ITERATOR.
 /// You can keep one iterator for the lifetime of your renderer and fill it
-/// again after every update. See "Images" in the render state overview for
-/// a complete example.
+/// again after every update. See @ref guide-images-drawing for a complete
+/// example.
 ///
 /// @param allocator Pointer to allocator, or NULL to use the default allocator
 /// @param[out] out_iterator On success, receives the created iterator handle
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_MEMORY on allocation
-/// failure
+/// failure, GHOSTTY_INVALID_VALUE if @p out_iterator is NULL
 ///
 /// @ingroup render
 @ffi.Native<
@@ -2944,7 +3476,8 @@ external bool ghostty_render_state_image_iterator_next(
 /// Create a new render state instance.
 ///
 /// @param allocator Pointer to allocator, or NULL to use the default allocator
-/// @param state Pointer to store the created render state handle
+/// @param state Pointer to store the created render state handle (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_MEMORY on allocation
 /// failure
 ///
@@ -2988,8 +3521,10 @@ external void ghostty_render_state_row_cells_free(
 /// @param cells The row cells handle to query (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param data The data kind to query
 /// @param[out] out Pointer to receive the queried value
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if
-/// `cells` is NULL or the iterator is not positioned on a cell
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_NO_VALUE if the cell has no
+/// value for `data`, GHOSTTY_INVALID_VALUE if `cells` is NULL or the
+/// iterator is not positioned on a cell, or GHOSTTY_UNSUPPORTED if
+/// `data` is not known to this version of the library
 ///
 /// @ingroup render
 @ffi.Native<
@@ -3017,6 +3552,12 @@ GhosttyResult ghostty_render_state_row_cells_get(
 
 /// Get multiple data fields from the current cell in a single call.
 ///
+/// Use this when each call into the library is expensive, for example from
+/// WebAssembly or from another language through its foreign function
+/// interface. It reads every key in one call. From C in the same process it
+/// costs the same as calling ghostty_render_state_row_cells_get() once per
+/// key, so use whichever reads better.
+///
 /// Each element in the keys array specifies a data kind, and the
 /// corresponding element in the values array receives the result.
 ///
@@ -3031,7 +3572,9 @@ GhosttyResult ghostty_render_state_row_cells_get(
 /// documented output type)
 /// @param[out] out_written On return, receives the number of values
 /// successfully written (may be NULL)
-/// @return GHOSTTY_SUCCESS if all queries succeed
+/// @return GHOSTTY_SUCCESS if every key succeeds. Otherwise the result of the
+/// first key that failed, for example GHOSTTY_UNSUPPORTED for a key
+/// that is not known to this version of the library.
 ///
 /// @ingroup render
 @ffi.Native<
@@ -3081,7 +3624,7 @@ GhosttyResult ghostty_render_state_row_cells_get_multi(
 /// @param allocator Pointer to allocator, or NULL to use the default allocator
 /// @param[out] out_cells On success, receives the created row cells handle
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_MEMORY on allocation
-/// failure
+/// failure, GHOSTTY_INVALID_VALUE if @p out_cells is NULL
 ///
 /// @ingroup render
 @ffi.Native<
@@ -3159,8 +3702,10 @@ GhosttyResult ghostty_render_state_row_cells_select(
 /// @param iterator The iterator handle to query (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param data The data kind to query
 /// @param[out] out Pointer to receive the queried value
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if
-/// `iterator` is NULL or the iterator is not positioned on a row
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if `iterator` or
+/// `out` is NULL or the iterator is not positioned on a row, or
+/// GHOSTTY_UNSUPPORTED if `data` is not known to this version of the
+/// library
 ///
 /// @ingroup render
 @ffi.Native<
@@ -3188,6 +3733,12 @@ GhosttyResult ghostty_render_state_row_get(
 
 /// Get multiple data fields from the current row in a single call.
 ///
+/// Use this when each call into the library is expensive, for example from
+/// WebAssembly or from another language through its foreign function
+/// interface. It reads every key in one call. From C in the same process it
+/// costs the same as calling ghostty_render_state_row_get() once per key, so
+/// use whichever reads better.
+///
 /// Each element in the keys array specifies a data kind, and the
 /// corresponding element in the values array receives the result.
 ///
@@ -3202,7 +3753,9 @@ GhosttyResult ghostty_render_state_row_get(
 /// documented output type)
 /// @param[out] out_written On return, receives the number of values
 /// successfully written (may be NULL)
-/// @return GHOSTTY_SUCCESS if all queries succeed
+/// @return GHOSTTY_SUCCESS if every key succeeds. Otherwise the result of the
+/// first key that failed, for example GHOSTTY_UNSUPPORTED for a key
+/// that is not known to this version of the library.
 ///
 /// @ingroup render
 @ffi.Native<
@@ -3259,7 +3812,7 @@ external void ghostty_render_state_row_iterator_free(
 /// @param allocator Pointer to allocator, or NULL to use the default allocator
 /// @param[out] out_iterator On success, receives the created iterator handle
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_MEMORY on allocation
-/// failure
+/// failure, GHOSTTY_INVALID_VALUE if @p out_iterator is NULL
 ///
 /// @ingroup render
 @ffi.Native<
@@ -3287,7 +3840,7 @@ GhosttyResult ghostty_render_state_row_iterator_new(
 /// Rows are visited in order from top to bottom with no gaps. Without
 /// overscan, the first row is the top row of the viewport. With overscan,
 /// the first row is the highest captured row above the viewport (see
-/// GHOSTTY_RENDER_STATE_OPTION_OVERSCAN). Returns true if the iterator
+/// GHOSTTY_RENDER_STATE_OPT_OVERSCAN). Returns true if the iterator
 /// moved successfully and row data is available to read at the new
 /// position.
 ///
@@ -3340,10 +3893,12 @@ external bool ghostty_render_state_row_iterator_next_dirty(
 ///
 /// @param iterator The iterator handle to update (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param option The option to set
-/// @param[in] value Pointer to the value to set (NULL returns
-/// GHOSTTY_INVALID_VALUE)
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if
-/// `iterator` is NULL or the iterator is not positioned on a row
+/// @param[in] value Pointer to the value to set. Row options have no
+/// default to restore, so NULL returns GHOSTTY_INVALID_VALUE.
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if `iterator` or
+/// `value` is NULL or the iterator is not positioned on a row, or
+/// GHOSTTY_UNSUPPORTED if `option` is not known to this version of the
+/// library
 ///
 /// @ingroup render
 @ffi.Native<
@@ -3374,12 +3929,27 @@ GhosttyResult ghostty_render_state_row_set(
 /// The `value` pointer must point to a value of the type corresponding to the
 /// requested option kind (see GhosttyRenderStateOption).
 ///
+/// Passing NULL for `value` restores the option's default. Options that
+/// have no default, such as GHOSTTY_RENDER_STATE_OPT_DIRTY, return
+/// GHOSTTY_INVALID_VALUE for NULL instead.
+///
+/// @code{.c}
+/// GhosttyRenderStateOverscan overscan = { .above = 4, .below = 4 };
+/// ghostty_render_state_set(state, GHOSTTY_RENDER_STATE_OPT_OVERSCAN,
+/// &overscan);
+///
+/// // Later, go back to capturing only the viewport.
+/// ghostty_render_state_set(state, GHOSTTY_RENDER_STATE_OPT_OVERSCAN, NULL);
+/// @endcode
+///
 /// @param state The render state handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param option The option to set
-/// @param[in] value Pointer to the value to set (NULL returns
-/// GHOSTTY_INVALID_VALUE)
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if `state` or
-/// `value` is NULL
+/// @param[in] value Pointer to the value to set, or NULL to restore the
+/// option's default
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if `state` is
+/// NULL, `value` is out of range, or `value` is NULL for an option
+/// with no default, or GHOSTTY_UNSUPPORTED if `option` is not known
+/// to this version of the library
 ///
 /// @ingroup render
 @ffi.Native<
@@ -3444,8 +4014,9 @@ GhosttyResult ghostty_render_state_update(
 /// @param row The row value
 /// @param data The type of data to extract
 /// @param out Pointer to store the extracted data (type depends on data parameter)
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if the
-/// data type is invalid
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if `data` is
+/// GHOSTTY_ROW_DATA_INVALID or `out` is NULL, or GHOSTTY_UNSUPPORTED
+/// if `data` is not known to this version of the library
 ///
 /// @ingroup screen
 @ffi.Native<
@@ -3463,6 +4034,12 @@ GhosttyResult ghostty_row_get(
 
 /// Get multiple data fields from a row in a single call.
 ///
+/// Use this when each call into the library is expensive, for example from
+/// WebAssembly or from another language through its foreign function
+/// interface. It reads every key in one call. From C in the same process it
+/// costs the same as calling ghostty_row_get() once per key, so use whichever
+/// reads better.
+///
 /// Each element in the keys array specifies a data kind, and the
 /// corresponding element in the values array receives the result.
 ///
@@ -3477,7 +4054,9 @@ GhosttyResult ghostty_row_get(
 /// documented output type)
 /// @param[out] out_written On return, receives the number of values
 /// successfully written (may be NULL)
-/// @return GHOSTTY_SUCCESS if all queries succeed
+/// @return GHOSTTY_SUCCESS if every key succeeds. Otherwise the result of the
+/// first key that failed, for example GHOSTTY_UNSUPPORTED for a key
+/// that is not known to this version of the library.
 ///
 /// @ingroup screen
 @ffi.Native<
@@ -3519,7 +4098,7 @@ GhosttyResult ghostty_row_get_multi(
 /// learns about terminal changes, so keep feeding periodically while
 /// the search is in use, even after it reports complete.
 ///
-/// This reads the terminal, so the caller must serialize it with all
+/// This reads the terminal, so you must serialize it with all
 /// other access to the same terminal. Each call does a bounded amount
 /// of work so that any caller-held terminal lock is held only briefly.
 ///
@@ -3538,7 +4117,7 @@ GhosttyResult ghostty_search_feed(GhosttySearch search) {
 /// Free a search.
 ///
 /// If the bound terminal is still alive, this releases tracked state
-/// the search holds within it, so the caller must serialize this call
+/// the search holds within it, so you must serialize this call
 /// with all other access to the same terminal. If the terminal was
 /// already freed, the search has been detached and this releases only
 /// search-owned memory. Passing NULL is allowed and is a no-op.
@@ -3560,12 +4139,13 @@ external void ghostty_search_free(GhosttySearch search);
 /// @param search Search handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param data Data field to read
 /// @param value Output pointer whose type depends on data
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_NO_VALUE if the
-/// requested data has no value, GHOSTTY_OUT_OF_SPACE if a
-/// provided GhosttySelectionBuffer is too small (required
-/// capacity in its len), GHOSTTY_OUT_OF_MEMORY if collecting
-/// viewport matches fails, or GHOSTTY_INVALID_VALUE if search,
-/// data, or value is invalid
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_NO_VALUE if the requested data
+/// has no value, GHOSTTY_OUT_OF_SPACE if a provided
+/// GhosttySelectionBuffer is too small (required capacity in its len),
+/// GHOSTTY_OUT_OF_MEMORY if collecting viewport matches fails,
+/// GHOSTTY_INVALID_VALUE if `search` or `value` is invalid, or
+/// GHOSTTY_UNSUPPORTED if `data` is not known to this version of the
+/// library
 ///
 /// @ingroup search
 @ffi.Native<
@@ -3589,8 +4169,13 @@ GhosttyResult ghostty_search_get(
 
 /// Read multiple data fields from a search in a single call.
 ///
-/// This is an optimization over calling ghostty_search_get() multiple
-/// times. Each entry in values must point to storage of the type
+/// Use this when each call into the library is expensive, for example from
+/// WebAssembly or from another language through its foreign function
+/// interface. It reads every key in one call. From C in the same process it
+/// costs the same as calling ghostty_search_get() once per key, so use
+/// whichever reads better.
+///
+/// Each entry in values must point to storage of the type
 /// documented by the corresponding GhosttySearchData key.
 ///
 /// If any individual read fails, the function returns that error and
@@ -3603,12 +4188,13 @@ GhosttyResult ghostty_search_get(
 ///
 /// @param search Search handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param count Number of data fields to read
-/// @param keys Data fields to read (must not be NULL)
-/// @param values Output pointers corresponding to keys (must not be NULL)
+/// @param keys Data fields to read (NULL returns GHOSTTY_INVALID_VALUE)
+/// @param values Output pointers corresponding to keys (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param out_written Optional number of fields read, or failing index
 /// on error
-/// @return GHOSTTY_SUCCESS on success, or the first failing read's
-/// result
+/// @return GHOSTTY_SUCCESS if every key succeeds. Otherwise the result of the
+/// first key that failed, for example GHOSTTY_UNSUPPORTED for a key
+/// that is not known to this version of the library.
 ///
 /// @ingroup search
 @ffi.Native<
@@ -3651,7 +4237,7 @@ GhosttyResult ghostty_search_get_multi(
 ///
 /// Creation is cheap and does not read terminal contents, but it
 /// registers the search with the terminal so the two can be freed in
-/// any order. The caller must serialize this call with all other
+/// any order. You must serialize this call with all other
 /// access to the same terminal.
 ///
 /// @param allocator Allocator, or NULL for the default allocator
@@ -3694,7 +4280,7 @@ GhosttyResult ghostty_search_new(
 /// scrollback can take a while, so interactive embedders should drive
 /// ghostty_search_tick() and ghostty_search_feed() themselves.
 ///
-/// This reads the terminal for the entire call, so the caller must
+/// This reads the terminal for the entire call, so you must
 /// serialize it with all other access to the same terminal.
 ///
 /// @param search Search handle (NULL returns GHOSTTY_INVALID_VALUE)
@@ -3709,23 +4295,88 @@ GhosttyResult ghostty_search_run(GhosttySearch search) {
   return GhosttyResult.fromValue(_ghostty_search_run(search));
 }
 
+/// Select the next match, moving toward older content.
+///
+/// "Next" goes from the bottom of the screen upward into history, the
+/// direction a search from the prompt usually wants. After the oldest
+/// match, selection wraps around to the newest one.
+///
+/// You can call this at any time, even if the terminal changed since the
+/// last feed, because it first brings the search up to date with the
+/// terminal. The viewport then scrolls to the selected match as set by
+/// GHOSTTY_SEARCH_OPT_SELECT_SCROLL. This reads the terminal, so
+/// you must serialize it with all other access to the same terminal.
+///
+/// A find bar typically calls this when the user presses Enter, then reads
+/// the selected match to highlight it:
+///
+/// @code{.c}
+/// if (ghostty_search_select_next(search) == GHOSTTY_SUCCESS) {
+/// GhosttySelection match = {0};
+/// ghostty_search_get(search, GHOSTTY_SEARCH_DATA_SELECTED_MATCH, &match);
+/// // Highlight `match` and show its position in the find bar.
+/// }
+/// @endcode
+///
+/// @param search Search handle (NULL returns GHOSTTY_INVALID_VALUE)
+/// @return GHOSTTY_SUCCESS if a match is now selected, GHOSTTY_NO_VALUE if
+/// there are no matches, GHOSTTY_OUT_OF_MEMORY if allocation fails,
+/// or GHOSTTY_INVALID_VALUE if `search` is NULL or the terminal was
+/// freed
+///
+/// @ingroup search
+@ffi.Native<ffi.Int Function(GhosttySearch)>(
+  symbol: 'ghostty_search_select_next',
+)
+external int _ghostty_search_select_next(GhosttySearch search);
+
+GhosttyResult ghostty_search_select_next(GhosttySearch search) {
+  return GhosttyResult.fromValue(_ghostty_search_select_next(search));
+}
+
+/// Select the previous match, moving toward newer content.
+///
+/// This is the opposite direction of ghostty_search_select_next(). After
+/// the newest match, selection wraps around to the oldest one. Everything
+/// else, including scrolling and thread safety, works the same as
+/// ghostty_search_select_next().
+///
+/// @param search Search handle (NULL returns GHOSTTY_INVALID_VALUE)
+/// @return GHOSTTY_SUCCESS if a match is now selected, GHOSTTY_NO_VALUE if
+/// there are no matches, GHOSTTY_OUT_OF_MEMORY if allocation fails,
+/// or GHOSTTY_INVALID_VALUE if `search` is NULL or the terminal was
+/// freed
+///
+/// @ingroup search
+@ffi.Native<ffi.Int Function(GhosttySearch)>(
+  symbol: 'ghostty_search_select_prev',
+)
+external int _ghostty_search_select_prev(GhosttySearch search);
+
+GhosttyResult ghostty_search_select_prev(GhosttySearch search) {
+  return GhosttyResult.fromValue(_ghostty_search_select_prev(search));
+}
+
 /// Write an option to a search.
 ///
 /// The value type, and what a NULL value means, depends on the option
-/// and is documented by GhosttySearchOption. The needle and select
-/// options touch the terminal, so the caller must serialize those
-/// calls with all other access to the same terminal.
-/// GHOSTTY_SEARCH_OPT_SELECT_SCROLL only modifies search-owned state.
+/// and is documented by GhosttySearchOption. GHOSTTY_SEARCH_OPT_NEEDLE
+/// touches the terminal, so you must serialize it with all other
+/// access to the same terminal. GHOSTTY_SEARCH_OPT_SELECT_SCROLL only
+/// modifies search-owned state.
+///
+/// To move between matches, use ghostty_search_select_next() and
+/// ghostty_search_select_prev().
 ///
 /// @param search Search handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param option Option to write
 /// @param value Pointer to the input value for the option. The meaning
 /// of NULL is documented per option.
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_NO_VALUE if a select
-/// option found no matches, GHOSTTY_OUT_OF_MEMORY if
-/// allocation fails, or GHOSTTY_INVALID_VALUE if search,
-/// option, or value is invalid or the option needs a terminal
-/// that was already freed
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_MEMORY if allocation
+/// fails, GHOSTTY_INVALID_VALUE if `search` or `value` is invalid or the
+/// option needs a terminal that was already freed, or
+/// GHOSTTY_UNSUPPORTED if `option` is not known to this version of the
+/// library
 ///
 /// @ingroup search
 @ffi.Native<
@@ -3801,6 +4452,15 @@ GhosttyResult ghostty_search_tick(
 /// GHOSTTY_SELECTION_GESTURE_EVENT_OPT_GEOMETRY are required. Position,
 /// rectangle, and word-boundary codepoints are optional and use initialized
 /// defaults when unset or cleared.
+///
+/// An autoscroll tick scrolls the viewport exactly one row in the direction
+/// GHOSTTY_SELECTION_GESTURE_DATA_AUTOSCROLL reports, then continues the drag at
+/// the viewport coordinate. The gesture has no timer of its own. While that
+/// direction is up or down, send ticks from a timer you run. The interval is up
+/// to you, and ticking faster scrolls faster. A tick returns GHOSTTY_NO_VALUE
+/// and scrolls nothing if there's no direction to scroll in. If the cell of the
+/// original press is no longer on the active screen, it also resets the gesture
+/// and leaves any existing terminal selection alone, so stop your timer.
 ///
 /// For GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DEEP_PRESS, only
 /// GHOSTTY_SELECTION_GESTURE_EVENT_OPT_WORD_BOUNDARY_CODEPOINTS is valid. It is
@@ -3899,8 +4559,9 @@ GhosttyResult ghostty_selection_gesture_event_new(
 /// @param option Event option to set or clear
 /// @param value Pointer to the input value for option, or NULL to clear
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_MEMORY if copying
-/// event-owned data fails, or GHOSTTY_INVALID_VALUE if event, option, or
-/// value is invalid
+/// event-owned data fails, GHOSTTY_INVALID_VALUE if `event` or `value`
+/// is invalid, or GHOSTTY_UNSUPPORTED if `option` is not known to this
+/// version of the library
 ///
 /// @ingroup selection
 @ffi.Native<
@@ -3962,8 +4623,9 @@ external void ghostty_selection_gesture_free(
 /// @param data Data field to read
 /// @param value Output pointer whose type depends on data
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_NO_VALUE if the requested data
-/// has no value, or GHOSTTY_INVALID_VALUE if gesture, terminal, data, or
-/// value is invalid
+/// has no value, GHOSTTY_INVALID_VALUE if `gesture`, `terminal`, or
+/// `out` is invalid, or GHOSTTY_UNSUPPORTED if `data` is not known to
+/// this version of the library
 ///
 /// @ingroup selection
 @ffi.Native<
@@ -3994,8 +4656,13 @@ GhosttyResult ghostty_selection_gesture_get(
 
 /// Read multiple data fields from a selection gesture in a single call.
 ///
-/// This is an optimization over calling ghostty_selection_gesture_get() multiple
-/// times. Each entry in values must point to storage of the type documented by
+/// Use this when each call into the library is expensive, for example from
+/// WebAssembly or from another language through its foreign function
+/// interface. It reads every key in one call. From C in the same process it
+/// costs the same as calling ghostty_selection_gesture_get() once per key, so
+/// use whichever reads better.
+///
+/// Each entry in values must point to storage of the type documented by
 /// the corresponding GhosttySelectionGestureData key.
 ///
 /// If any individual read fails, the function returns that error and writes the
@@ -4005,12 +4672,12 @@ GhosttyResult ghostty_selection_gesture_get(
 /// @param gesture Selection gesture handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param terminal Terminal used to validate terminal-backed gesture state
 /// @param count Number of data fields to read
-/// @param keys Data fields to read (must not be NULL)
-/// @param values Output pointers corresponding to keys (must not be NULL)
+/// @param keys Data fields to read (NULL returns GHOSTTY_INVALID_VALUE)
+/// @param values Output pointers corresponding to keys (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param out_written Optional number of fields read, or failing index on error
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_NO_VALUE if a requested data
-/// field has no value, or GHOSTTY_INVALID_VALUE if gesture, terminal,
-/// keys, values, or a value pointer is invalid
+/// @return GHOSTTY_SUCCESS if every key succeeds. Otherwise the result of the
+/// first key that failed, for example GHOSTTY_UNSUPPORTED for a key
+/// that is not known to this version of the library.
 ///
 /// @ingroup selection
 @ffi.Native<
@@ -4106,16 +4773,18 @@ external void ghostty_selection_gesture_reset(
 /// this is. Primarily useful in WebAssembly environments where accessing
 /// struct fields directly is difficult.
 ///
-/// @param attr The SGR attribute
-/// @return The attribute tag
+/// @param attr Pointer to the SGR attribute (may be NULL)
+/// @return The attribute tag, or GHOSTTY_SGR_ATTR_UNSET if `attr` is NULL
 ///
 /// @ingroup sgr
-@ffi.Native<ffi.UnsignedInt Function(GhosttySgrAttribute)>(
+@ffi.Native<ffi.UnsignedInt Function(ffi.Pointer<GhosttySgrAttribute>)>(
   symbol: 'ghostty_sgr_attribute_tag',
 )
-external int _ghostty_sgr_attribute_tag(GhosttySgrAttribute attr);
+external int _ghostty_sgr_attribute_tag(ffi.Pointer<GhosttySgrAttribute> attr);
 
-GhosttySgrAttributeTag ghostty_sgr_attribute_tag(GhosttySgrAttribute attr) {
+GhosttySgrAttributeTag ghostty_sgr_attribute_tag(
+  ffi.Pointer<GhosttySgrAttribute> attr,
+) {
   return GhosttySgrAttributeTag.fromValue(_ghostty_sgr_attribute_tag(attr));
 }
 
@@ -4125,7 +4794,7 @@ GhosttySgrAttributeTag ghostty_sgr_attribute_tag(GhosttySgrAttribute attr) {
 /// the tag to determine which field of the union is valid. Primarily useful in
 /// WebAssembly environments where accessing struct fields directly is difficult.
 ///
-/// @param attr Pointer to the SGR attribute
+/// @param attr Pointer to the SGR attribute (NULL returns NULL)
 /// @return Pointer to the attribute value union
 ///
 /// @ingroup sgr
@@ -4158,7 +4827,8 @@ external void ghostty_sgr_free(GhosttySgrParser parser);
 ///
 /// @param allocator Pointer to the allocator to use for memory management, or
 /// NULL to use the default allocator
-/// @param parser Pointer to store the created parser handle
+/// @param parser Pointer to store the created parser handle (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, or an error code on failure
 ///
 /// @ingroup sgr
@@ -4183,8 +4853,8 @@ GhosttyResult ghostty_sgr_new(
 /// Call this function repeatedly until it returns false to process
 /// all attributes in the sequence.
 ///
-/// @param parser The parser handle, must not be NULL
-/// @param attr Pointer to store the next attribute
+/// @param parser The parser handle (NULL returns false)
+/// @param attr Pointer to store the next attribute (NULL returns false)
 /// @return true if an attribute was returned, false if no more attributes
 ///
 /// @ingroup sgr
@@ -4202,7 +4872,7 @@ external bool ghostty_sgr_next(
 /// After calling this, ghostty_sgr_next() will start from the beginning
 /// of the parameter list again.
 ///
-/// @param parser The parser handle to reset, must not be NULL
+/// @param parser The parser handle to reset (NULL does nothing)
 ///
 /// @ingroup sgr
 @ffi.Native<ffi.Void Function(GhosttySgrParser)>()
@@ -4223,13 +4893,14 @@ external void ghostty_sgr_reset(GhosttySgrParser parser);
 /// If separators is NULL, all parameters are assumed to be semicolon-separated.
 ///
 /// This function makes an internal copy of the parameter and separator data,
-/// so the caller can safely free or modify the input arrays after this call.
+/// so you can safely free or modify the input arrays after this call.
 ///
 /// After calling this function, the parser is automatically reset and ready
 /// to iterate from the beginning.
 ///
-/// @param parser The parser handle, must not be NULL
-/// @param params Array of SGR parameter values
+/// @param parser The parser handle (NULL returns GHOSTTY_INVALID_VALUE)
+/// @param params Array of SGR parameter values (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @param separators Optional array of separator characters (';' or ':'), or
 /// NULL
 /// @param len Number of parameters (and separators if provided)
@@ -4305,39 +4976,42 @@ external int ghostty_sgr_unknown_partial(
 /// Encodes a size report in the format specified by @p style into the
 /// provided buffer.
 ///
-/// If the buffer is too small, the function returns GHOSTTY_OUT_OF_SPACE
-/// and writes the required buffer size to @p out_written. The caller can
-/// then retry with a sufficiently sized buffer.
+/// If @p buf is too small, this returns GHOSTTY_OUT_OF_SPACE and sets
+/// @p out_written to the size needed. The buffer may then hold part of the
+/// sequence, which you should discard. To get the size without encoding
+/// anything, pass NULL for @p buf and 0 for @p buf_len.
 ///
 /// @param style The size report format to encode
 /// @param size Terminal size information
-/// @param buf Output buffer to write the encoded sequence into (may be NULL)
-/// @param buf_len Size of the output buffer in bytes
-/// @param[out] out_written On success, the number of bytes written. On
-/// GHOSTTY_OUT_OF_SPACE, the required buffer size.
+/// @param buf Buffer to write the sequence into. May be NULL if @p buf_len
+/// is 0.
+/// @param buf_len Size of @p buf in bytes
+/// @param[out] out_written The number of bytes written, or the size needed
+/// if the result is GHOSTTY_OUT_OF_SPACE
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_SPACE if the buffer
-/// is too small
+/// is too small, or GHOSTTY_INVALID_VALUE if @p size or
+/// @p out_written is NULL
 @ffi.Native<
   ffi.Int Function(
     ffi.UnsignedInt,
-    GhosttySizeReportSize,
-    ffi.Pointer<ffi.Char>,
+    ffi.Pointer<GhosttySizeReportSize>,
+    ffi.Pointer<ffi.Uint8>,
     ffi.Size,
     ffi.Pointer<ffi.Size>,
   )
 >(symbol: 'ghostty_size_report_encode')
 external int _ghostty_size_report_encode(
   int style,
-  GhosttySizeReportSize size,
-  ffi.Pointer<ffi.Char> buf,
+  ffi.Pointer<GhosttySizeReportSize> size,
+  ffi.Pointer<ffi.Uint8> buf,
   int buf_len,
   ffi.Pointer<ffi.Size> out_written,
 );
 
 GhosttyResult ghostty_size_report_encode(
   GhosttySizeReportStyle style,
-  GhosttySizeReportSize size,
-  ffi.Pointer<ffi.Char> buf,
+  ffi.Pointer<GhosttySizeReportSize> size,
+  ffi.Pointer<ffi.Uint8> buf,
   int buf_len,
   ffi.Pointer<ffi.Size> out_written,
 ) {
@@ -4345,6 +5019,29 @@ GhosttyResult ghostty_size_report_encode(
     _ghostty_size_report_encode(style.value, size, buf, buf_len, out_written),
   );
 }
+
+/// Initialize a sized struct at runtime.
+///
+/// This does the same thing as GHOSTTY_INIT_SIZED(). It sets every byte of
+/// the struct to zero and then stores `size` in the struct's `size` field.
+/// It is meant for language bindings that cannot use a C macro. Pass the
+/// size of the struct as your binding lays it out, which is `sizeof` of the
+/// struct in the header the binding was built from. See @ref sized-structs.
+///
+/// @code{.c}
+/// GhosttyRenderStateCursor cursor;
+/// ghostty_sized_init(&cursor, sizeof(cursor));
+/// @endcode
+///
+/// If `ptr` is NULL, or `size` is too small to hold the `size` field
+/// itself, this function does nothing.
+///
+/// @param ptr The struct to initialize, or NULL
+/// @param size The size of the struct in bytes
+///
+/// @ingroup core_types
+@ffi.Native<ffi.Void Function(ffi.Pointer<ffi.Void>, ffi.Size)>()
+external void ghostty_sized_init(ffi.Pointer<ffi.Void> ptr, int size);
 
 /// Decode and validate one complete snapshot.
 ///
@@ -4366,8 +5063,8 @@ GhosttyResult ghostty_size_report_encode(
 /// lifecycle error detected before the operation consumes input does not
 /// poison it.
 ///
-/// @param decoder Decoder handle (must not be NULL)
-/// @param[out] terminal Pointer to receive the terminal (must not be NULL)
+/// @param decoder Decoder handle (NULL returns GHOSTTY_INVALID_VALUE)
+/// @param[out] terminal Pointer to receive the terminal (NULL returns GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, or an error code on failure
 ///
 /// @ingroup snapshot
@@ -4390,7 +5087,7 @@ GhosttyResult ghostty_snapshot_decoder_decode(
 
 /// Free a snapshot decoder.
 ///
-/// This does not release the caller's ownership of a terminal returned by
+/// This does not release your ownership of a terminal returned by
 /// ready or decode. Abandoning an incremental decode leaves that terminal
 /// usable with whatever history had already been restored.
 ///
@@ -4405,11 +5102,12 @@ external void ghostty_snapshot_decoder_free(GhosttySnapshotDecoder decoder);
 /// The output pointer must have the type documented by data. A phase-dependent
 /// value that is not currently available returns GHOSTTY_NO_VALUE.
 ///
-/// @param decoder Decoder handle (must not be NULL)
+/// @param decoder Decoder handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param data Data kind to query
-/// @param[out] out Pointer to receive the value (must not be NULL)
+/// @param[out] out Pointer to receive the value (NULL returns GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_NO_VALUE if the requested data
-/// is unavailable, or another error code on failure
+/// is unavailable, GHOSTTY_UNSUPPORTED if `data` is not known to this
+/// version of the library, or another error code on failure
 ///
 /// @ingroup snapshot
 @ffi.Native<
@@ -4437,18 +5135,26 @@ GhosttyResult ghostty_snapshot_decoder_get(
 
 /// Get multiple snapshot decoder data fields in a single call.
 ///
+/// Use this when each call into the library is expensive, for example from
+/// WebAssembly or from another language through its foreign function
+/// interface. It reads every key in one call. From C in the same process it
+/// costs the same as calling ghostty_snapshot_decoder_get() once per key, so
+/// use whichever reads better.
+///
 /// Each keys element selects a data kind and the corresponding values element
 /// points to storage of the documented output type. Processing stops at the
 /// first error. On success out_written is set to count; on error it is set to
 /// the number of values written before the failing key. Invalid array arguments
 /// report zero values written.
 ///
-/// @param decoder Decoder handle (must not be NULL)
+/// @param decoder Decoder handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param count Number of key/value pairs
 /// @param keys Array of data kinds to query
 /// @param values Array of output pointers corresponding to keys
 /// @param[out] out_written Number of successfully written values (may be NULL)
-/// @return GHOSTTY_SUCCESS if every query succeeds, or the first error
+/// @return GHOSTTY_SUCCESS if every key succeeds. Otherwise the result of the
+/// first key that failed, for example GHOSTTY_UNSUPPORTED for a key
+/// that is not known to this version of the library.
 ///
 /// @ingroup snapshot
 @ffi.Native<
@@ -4501,7 +5207,7 @@ GhosttyResult ghostty_snapshot_decoder_get_multi(
 ///
 /// @param allocator Allocator for decoder and decoded terminal state, or NULL
 /// for the default allocator
-/// @param decoder Pointer to receive the decoder handle (must not be NULL)
+/// @param decoder Pointer to receive the decoder handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param reader Snapshot source reader
 /// @return GHOSTTY_SUCCESS on success, or an error code on failure
 ///
@@ -4537,7 +5243,7 @@ GhosttyResult ghostty_snapshot_decoder_new(
 ///
 /// @param allocator Allocator for decoder and decoded terminal state, or NULL
 /// for the default allocator
-/// @param decoder Pointer to receive the decoder handle (must not be NULL)
+/// @param decoder Pointer to receive the decoder handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param ptr Snapshot source bytes
 /// @param len Number of source bytes
 /// @return GHOSTTY_SUCCESS on success, or an error code on failure
@@ -4622,7 +5328,7 @@ GhosttyResult ghostty_snapshot_decoder_new_buf(
 /// validated and progress reports zero rows. Image pixels work the same way:
 /// if live input deleted the image, or sent a new image with the same ID, the
 /// pixels are consumed and validated and progress reports zero bytes. The
-/// decoder applies history and pixels to the caller-owned terminal produced
+/// decoder applies history and pixels to your terminal produced
 /// by its READY operation.
 ///
 /// If GHOSTTY_SNAPSHOT_DECODER_OPT_COMPRESS_HISTORY is true, the page is
@@ -4633,7 +5339,7 @@ GhosttyResult ghostty_snapshot_decoder_new_buf(
 /// remains caller-owned and usable with its already-restored history, but only
 /// ghostty_snapshot_decoder_free() may subsequently be called on the decoder.
 ///
-/// @param decoder Decoder handle (must not be NULL)
+/// @param decoder Decoder handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS for one page or image, GHOSTTY_NO_VALUE after
 /// FINISH, or an error code on failure
 ///
@@ -4665,7 +5371,7 @@ GhosttyResult ghostty_snapshot_decoder_next(GhosttySnapshotDecoder decoder) {
 /// GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES to zero after export and before
 /// writing any post-snapshot bytes, because later input may change it.
 ///
-/// The caller must keep the returned terminal alive until FINISH validates or
+/// You must keep the returned terminal alive until FINISH validates or
 /// the decoder is freed. The decoder borrows this terminal handle while it
 /// restores history; ghostty_snapshot_decoder_next() uses it automatically.
 ///
@@ -4675,8 +5381,8 @@ GhosttyResult ghostty_snapshot_decoder_next(GhosttySnapshotDecoder decoder) {
 /// must be freed. An invalid argument or lifecycle error detected before the
 /// operation consumes input does not poison it.
 ///
-/// @param decoder Decoder handle (must not be NULL)
-/// @param[out] terminal Pointer to receive the terminal (must not be NULL)
+/// @param decoder Decoder handle (NULL returns GHOSTTY_INVALID_VALUE)
+/// @param[out] terminal Pointer to receive the terminal (NULL returns GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, or an error code on failure
 ///
 /// @ingroup snapshot
@@ -4699,14 +5405,30 @@ GhosttyResult ghostty_snapshot_decoder_ready(
 
 /// Set a snapshot decoder option.
 ///
-/// The value pointer must have the type documented by option. Options may only
-/// be changed before decoding starts.
+/// The value pointer must have the type documented by option. Passing NULL
+/// for `value` restores the option's default, which each
+/// GhosttySnapshotDecoderOption value documents. Options can only be
+/// changed before decoding starts.
 ///
-/// @param decoder Decoder handle (must not be NULL)
+/// @code{.c}
+/// bool retain = true;
+/// ghostty_snapshot_decoder_set(
+/// decoder, GHOSTTY_SNAPSHOT_DECODER_OPT_RETAIN_CONTINUATION, &retain);
+///
+/// // Changed our mind: go back to the default (false).
+/// ghostty_snapshot_decoder_set(
+/// decoder, GHOSTTY_SNAPSHOT_DECODER_OPT_RETAIN_CONTINUATION, NULL);
+/// @endcode
+///
+/// @param decoder Decoder handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param option Option to change
-/// @param value Pointer to the option value (must not be NULL)
+/// @param value Pointer to the option value, or NULL to restore the default
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if decoding has
-/// started or an argument is invalid, or another error code on failure
+/// started or an argument is invalid, GHOSTTY_UNSUPPORTED if `option`
+/// is not known to this version of the library, or another error code
+/// on failure. An unknown `option` always returns
+/// GHOSTTY_UNSUPPORTED, even after decoding has started, so it is
+/// safe to use for checking whether the library knows an option.
 ///
 /// @ingroup snapshot
 @ffi.Native<
@@ -4735,7 +5457,7 @@ GhosttyResult ghostty_snapshot_decoder_set(
 /// Encode a complete terminal snapshot to a writer.
 ///
 /// The terminal's persistent VT stream supplies the continuation bytes needed
-/// to reconstruct unfinished parser state. The caller must prevent concurrent
+/// to reconstruct unfinished parser state. You must prevent concurrent
 /// writes or other terminal mutation for the duration of this call. The writer
 /// callback must not call terminal APIs with the same terminal handle.
 /// A terminal can be encoded with tracking disabled when its VT parser and
@@ -4746,9 +5468,9 @@ GhosttyResult ghostty_snapshot_decoder_set(
 /// Encoding begins at the writer's current position. If an error occurs, the
 /// writer may contain a partial snapshot without a valid FINISH marker.
 /// Calls to the writer are synchronous; this function does not flush or make
-/// the caller's destination durable.
+/// your destination durable.
 ///
-/// @param terminal Terminal to encode (must not be NULL)
+/// @param terminal Terminal to encode (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param writer Destination writer whose write callback must not be NULL
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_IO_ERROR if the writer rejects
 /// output, GHOSTTY_LIMIT_EXCEEDED if output accounting overflows, or
@@ -4773,7 +5495,7 @@ GhosttyResult ghostty_snapshot_encode(
 /// Encode a complete terminal snapshot to an allocated buffer.
 ///
 /// The returned buffer is allocated with allocator, or the default allocator
-/// when allocator is NULL. The caller must release it with ghostty_free(),
+/// when allocator is NULL. You must release it with ghostty_free(),
 /// passing the same allocator used here.
 ///
 /// A terminal can be encoded with tracking disabled when its VT parser and
@@ -4781,10 +5503,10 @@ GhosttyResult ghostty_snapshot_encode(
 /// have been enabled before the input that produced that state was written;
 /// otherwise this returns GHOSTTY_INVALID_VALUE.
 ///
-/// @param terminal Terminal to encode (must not be NULL)
+/// @param terminal Terminal to encode (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param allocator Allocator for the output, or NULL for the default allocator
-/// @param[out] out_ptr Allocated snapshot bytes (must not be NULL)
-/// @param[out] out_len Number of allocated snapshot bytes (must not be NULL)
+/// @param[out] out_ptr Allocated snapshot bytes (NULL returns GHOSTTY_INVALID_VALUE)
+/// @param[out] out_len Number of allocated snapshot bytes (NULL returns GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, or an error code on failure
 ///
 /// @ingroup snapshot
@@ -4827,11 +5549,11 @@ GhosttyResult ghostty_snapshot_encode_alloc(
 /// have been enabled before the input that produced that state was written;
 /// otherwise this returns GHOSTTY_INVALID_VALUE.
 ///
-/// @param terminal Terminal to encode (must not be NULL)
+/// @param terminal Terminal to encode (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param buf Destination buffer, or NULL when buf_len is zero
 /// @param buf_len Destination buffer capacity in bytes
 /// @param[out] out_written Bytes written, or required capacity on
-/// GHOSTTY_OUT_OF_SPACE (must not be NULL)
+/// GHOSTTY_OUT_OF_SPACE (NULL returns GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, or an error code on failure
 ///
 /// @ingroup snapshot
@@ -4864,8 +5586,9 @@ GhosttyResult ghostty_snapshot_encode_buf(
 /// Get the default style.
 ///
 /// Initializes the style to the default values (no colors, no flags).
+/// The default style is all zero bytes.
 ///
-/// @param style Pointer to the style to initialize
+/// @param style Pointer to the style to initialize (NULL does nothing)
 ///
 /// @ingroup style
 @ffi.Native<ffi.Void Function(ffi.Pointer<GhosttyStyle>)>()
@@ -4873,9 +5596,10 @@ external void ghostty_style_default(ffi.Pointer<GhosttyStyle> style);
 
 /// Check if a style is the default style.
 ///
-/// Returns true if all colors are unset and all flags are off.
+/// Returns true if all colors are unset and all flags are off. Reserved
+/// bits are ignored.
 ///
-/// @param style Pointer to the style to check
+/// @param style Pointer to the style to check (NULL returns false)
 /// @return true if the style is the default style
 ///
 /// @ingroup style
@@ -4936,8 +5660,8 @@ void ghostty_sys_log_stderr(
 /// @param option The option to set
 /// @param value  Pointer to the value (type depends on the option),
 /// or NULL to clear it
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if the
-/// option is not recognized
+/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_UNSUPPORTED if the
+/// option is not known to this build (see GhosttyResult)
 @ffi.Native<ffi.Int Function(ffi.UnsignedInt, ffi.Pointer<ffi.Void>)>(
   symbol: 'ghostty_sys_set',
 )
@@ -4965,7 +5689,7 @@ GhosttyResult ghostty_sys_set(
 /// Accessing compressed history restores it transparently.
 ///
 /// This function is not thread-safe with other operations on the same
-/// terminal. The caller must serialize it with writes, rendering, searches,
+/// terminal. You must serialize it with writes, rendering, searches,
 /// and other terminal access.
 ///
 /// @param terminal The terminal handle (NULL returns GHOSTTY_INVALID_VALUE)
@@ -5034,7 +5758,7 @@ GhosttyResult ghostty_terminal_compression_activity(
 /// Return an allocated copy of the terminal's replay-safe VT continuation.
 ///
 /// The returned bytes are allocated with allocator, or the default allocator
-/// when allocator is NULL. The caller must release them with ghostty_free(),
+/// when allocator is NULL. You must release them with ghostty_free(),
 /// passing the same allocator and returned length. An empty continuation is a
 /// successful result with *out_ptr set to NULL and *out_len set to zero,
 /// which can also be passed to ghostty_free().
@@ -5042,13 +5766,13 @@ GhosttyResult ghostty_terminal_compression_activity(
 /// GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES to a nonzero value before the
 /// input that produced the continuation was written.
 ///
-/// The caller must serialize this operation with all other access to the same
+/// You must serialize this operation with all other access to the same
 /// terminal.
 ///
-/// @param terminal Terminal to read from (must not be NULL)
+/// @param terminal Terminal to read from (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param allocator Allocator for the output, or NULL for the default allocator
-/// @param[out] out_ptr Allocated continuation bytes (must not be NULL)
-/// @param[out] out_len Number of continuation bytes (must not be NULL)
+/// @param[out] out_ptr Allocated continuation bytes (NULL returns GHOSTTY_INVALID_VALUE)
+/// @param[out] out_len Number of continuation bytes (NULL returns GHOSTTY_INVALID_VALUE)
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_MEMORY on allocation
 /// failure, or GHOSTTY_INVALID_VALUE if an argument is invalid,
 /// tracking is disabled, or the current continuation is unavailable
@@ -5082,26 +5806,30 @@ GhosttyResult ghostty_terminal_continuation_alloc(
 
 /// Copy the terminal's replay-safe VT continuation into a caller buffer.
 ///
-/// Pass NULL for buf with buf_len zero to query the required size. A size query
-/// returns GHOSTTY_OUT_OF_SPACE and stores the required size in out_written,
-/// including zero when the stream is at ground. If a non-NULL buffer is too
-/// small, the function has the same result and reports the full required size.
+/// If @p buf is too small, this returns GHOSTTY_OUT_OF_SPACE and sets
+/// @p out_written to the size needed. To get the size first, pass NULL for
+/// @p buf and 0 for @p buf_len. When no escape sequence or UTF-8 character
+/// is left unfinished, the continuation is empty and needs no space, so this
+/// returns GHOSTTY_SUCCESS with @p out_written set to 0, even for a size
+/// query.
+///
 /// Continuation tracking must have been enabled by setting
 /// GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES to a nonzero value before the
 /// input that produced the continuation was written.
 ///
-/// The caller must serialize this operation with all other access to the same
+/// You must serialize this operation with all other access to the same
 /// terminal.
 ///
-/// @param terminal Terminal to read from (must not be NULL)
-/// @param buf Destination buffer, or NULL when buf_len is zero
-/// @param buf_len Destination buffer capacity in bytes
-/// @param[out] out_written Bytes written, or required size on
-/// GHOSTTY_OUT_OF_SPACE (must not be NULL)
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_SPACE for a size query or
-/// insufficient buffer, or GHOSTTY_INVALID_VALUE if an argument is
-/// invalid, tracking is disabled, or the current continuation is
-/// unavailable
+/// @param terminal Terminal to read from (NULL returns GHOSTTY_INVALID_VALUE)
+/// @param buf Buffer to write the continuation into. May be NULL if
+/// @p buf_len is 0.
+/// @param buf_len Size of @p buf in bytes
+/// @param[out] out_written The number of bytes written, or the size needed
+/// if the result is GHOSTTY_OUT_OF_SPACE. NULL returns GHOSTTY_INVALID_VALUE.
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_OUT_OF_SPACE if the
+/// continuation does not fit in @p buf, or GHOSTTY_INVALID_VALUE if an
+/// argument is invalid, tracking is disabled, or the current
+/// continuation is unavailable
 ///
 /// @ingroup terminal
 @ffi.Native<
@@ -5142,10 +5870,10 @@ GhosttyResult ghostty_terminal_continuation_buf(
 /// GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES to a nonzero value before the
 /// input that produced the continuation was written.
 ///
-/// The caller must serialize this operation with both VT write functions and
+/// You must serialize this operation with both VT write functions and
 /// all other access to the same terminal.
 ///
-/// @param terminal Terminal to read from (must not be NULL)
+/// @param terminal Terminal to read from (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param writer Destination writer whose write callback must not be NULL
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_IO_ERROR if the callback rejects
 /// a write, GHOSTTY_LIMIT_EXCEEDED if output accounting overflows, or
@@ -5191,8 +5919,10 @@ external void ghostty_terminal_free(GhosttyTerminal terminal);
 /// @param terminal The terminal handle (may be NULL)
 /// @param data The type of data to extract
 /// @param out Pointer to store the extracted data (type depends on data parameter)
-/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if the terminal
-/// is NULL or the data type is invalid
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if the terminal is
+/// NULL or `data` is GHOSTTY_TERMINAL_DATA_INVALID, or
+/// GHOSTTY_UNSUPPORTED if `data` is not known to this version of the
+/// library
 ///
 /// @ingroup terminal
 @ffi.Native<
@@ -5216,9 +5946,11 @@ GhosttyResult ghostty_terminal_get(
 
 /// Get multiple data fields from a terminal in a single call.
 ///
-/// This is an optimization over calling ghostty_terminal_get()
-/// repeatedly, particularly useful in environments with high per-call
-/// overhead such as FFI or Cgo.
+/// Use this when each call into the library is expensive, for example from
+/// WebAssembly or from another language through its foreign function
+/// interface. It reads every key in one call. From C in the same process it
+/// costs the same as calling ghostty_terminal_get() once per key, so use
+/// whichever reads better.
 ///
 /// Each element in the keys array specifies a data kind, and the
 /// corresponding element in the values array receives the result.
@@ -5236,7 +5968,9 @@ GhosttyResult ghostty_terminal_get(
 /// documented output type)
 /// @param[out] out_written On return, receives the number of values
 /// successfully written (may be NULL)
-/// @return GHOSTTY_SUCCESS if all queries succeed
+/// @return GHOSTTY_SUCCESS if every key succeeds. Otherwise the result of the
+/// first key that failed, for example GHOSTTY_UNSUPPORTED for a key
+/// that is not known to this version of the library.
 ///
 /// @ingroup terminal
 @ffi.Native<
@@ -5366,7 +6100,8 @@ GhosttyResult ghostty_terminal_grid_ref_track(
 /// prior to using the terminal.
 ///
 /// @param allocator Pointer to allocator, or NULL to use the default allocator
-/// @param terminal Pointer to store the created terminal handle
+/// @param terminal Pointer to store the created terminal handle (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @param cols Terminal width in cells (must be greater than zero)
 /// @param rows Terminal height in cells (must be greater than zero)
 /// @return GHOSTTY_SUCCESS on success, or an error code on failure
@@ -5401,9 +6136,9 @@ GhosttyResult ghostty_terminal_new(
 /// Paste into the terminal according to its current state: a Kitty
 /// clipboard protocol paste event if mode 5522 is enabled and a
 /// clipboard_read callback is installed, otherwise the text framed per
-/// mode 2004. See the group documentation for the full behavior. Output
+/// mode 2004. See @ref guide-input-paste for the full behavior. Output
 /// streams through the write_pty callback in chunks. The viewport is not
-/// scrolled; that is up to the embedder, as for key input.
+/// scrolled; that is up to you, as for key input.
 ///
 /// A paste event records a session grant for its one-time password only
 /// once the event is written; a failed call never leaves a grant for an
@@ -5411,19 +6146,21 @@ GhosttyResult ghostty_terminal_new(
 ///
 /// @param terminal The terminal handle
 /// @param paste The paste request, borrowed for the duration of the call
-/// @param[out] out_written On success, whether anything was written to
+/// @param[out] out_pasted On success, whether anything was written to
 /// the pty (the encoded text or a paste event). False means
 /// there was nothing to paste: no non-empty text
 /// representation. May be NULL.
-/// @return GHOSTTY_SUCCESS on success (see @p out_written);
+/// @return GHOSTTY_SUCCESS on success (see @p out_pasted).
 /// GHOSTTY_REJECTED if the text could inject commands and
-/// GhosttyPaste::allow_unsafe is false (nothing was written);
-/// GHOSTTY_INVALID_VALUE for a NULL terminal or paste, MIME
-/// types without a reader, or when no write_pty callback is
-/// installed; GHOSTTY_OUT_OF_MEMORY; GHOSTTY_IO_ERROR if the
-/// reader failed or there is no secure entropy source to mint a
-/// paste event password (wasm32-freestanding without
-/// GHOSTTY_SYS_OPT_RANDOM_SECURE set). Errors write nothing.
+/// GhosttyPaste::allow_unsafe is false.
+/// GHOSTTY_INVALID_VALUE for a NULL terminal or paste, an unknown
+/// GhosttyPaste::source, MIME types without a reader, or when no
+/// write_pty callback is installed.
+/// GHOSTTY_OUT_OF_MEMORY if an allocation fails.
+/// GHOSTTY_IO_ERROR if the reader failed or there is no secure
+/// entropy source to create a paste event password
+/// (wasm32-freestanding without GHOSTTY_SYS_OPT_RANDOM_SECURE set).
+/// Errors write nothing.
 @ffi.Native<
   ffi.Int Function(
     GhosttyTerminal,
@@ -5434,16 +6171,16 @@ GhosttyResult ghostty_terminal_new(
 external int _ghostty_terminal_paste(
   GhosttyTerminal terminal,
   ffi.Pointer<GhosttyPaste> paste,
-  ffi.Pointer<ffi.Bool> out_written,
+  ffi.Pointer<ffi.Bool> out_pasted,
 );
 
 GhosttyResult ghostty_terminal_paste(
   GhosttyTerminal terminal,
   ffi.Pointer<GhosttyPaste> paste,
-  ffi.Pointer<ffi.Bool> out_written,
+  ffi.Pointer<ffi.Bool> out_pasted,
 ) {
   return GhosttyResult.fromValue(
-    _ghostty_terminal_paste(terminal, paste, out_written),
+    _ghostty_terminal_paste(terminal, paste, out_pasted),
   );
 }
 
@@ -5464,7 +6201,8 @@ GhosttyResult ghostty_terminal_paste(
 /// GHOSTTY_NO_VALUE.
 ///
 /// @param terminal The terminal handle (NULL returns GHOSTTY_INVALID_VALUE)
-/// @param ref Pointer to the grid reference to convert
+/// @param ref Pointer to the grid reference to convert (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @param tag The target coordinate system
 /// @param[out] out On success, set to the coordinate in the requested system (may be NULL)
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if the terminal
@@ -5574,25 +6312,48 @@ GhosttyResult ghostty_terminal_resize(
 /// Scroll the terminal viewport.
 ///
 /// Scrolls the terminal's viewport according to the given behavior.
-/// When using GHOSTTY_SCROLL_VIEWPORT_DELTA, set the delta field in
+/// When using GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA, set the delta field in
 /// the value union to specify the number of rows to scroll (negative
-/// for up, positive for down). When using GHOSTTY_SCROLL_VIEWPORT_ROW,
+/// for up, positive for down). When using GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW,
 /// set the row field to the absolute row offset from the top of the
 /// scrollable area (the same row space as the offset field of
 /// GhosttyTerminalScrollbar). When using
-/// GHOSTTY_SCROLL_VIEWPORT_DELTA_PROMPT, set delta_prompt to the signed
-/// number of prompts to move. See GHOSTTY_SCROLL_VIEWPORT_DELTA_PROMPT for
-/// the navigation behavior. For other behaviors, the value is ignored.
+/// GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT, set delta_prompt to the
+/// signed number of prompts to move. See
+/// GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT for the navigation behavior. For other behaviors, the value is ignored.
 ///
-/// @param terminal The terminal handle (may be NULL, in which case this is a no-op)
+/// @code{.c}
+/// GhosttyTerminalScrollViewport behavior = {
+/// .tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA,
+/// .value = { .delta = -5 },
+/// };
+/// ghostty_terminal_scroll_viewport(terminal, behavior); // up 5 rows
+/// @endcode
+///
+/// @param terminal The terminal handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param behavior The scroll behavior as a tagged union
+/// @return GHOSTTY_SUCCESS on success, or GHOSTTY_INVALID_VALUE if
+/// `terminal` is NULL or `behavior.tag` is not a
+/// GhosttyTerminalScrollViewportTag value known to this version of
+/// the library. The viewport does not move on failure.
 ///
 /// @ingroup terminal
-@ffi.Native<ffi.Void Function(GhosttyTerminal, GhosttyTerminalScrollViewport)>()
-external void ghostty_terminal_scroll_viewport(
+@ffi.Native<ffi.Int Function(GhosttyTerminal, GhosttyTerminalScrollViewport)>(
+  symbol: 'ghostty_terminal_scroll_viewport',
+)
+external int _ghostty_terminal_scroll_viewport(
   GhosttyTerminal terminal,
   GhosttyTerminalScrollViewport behavior,
 );
+
+GhosttyResult ghostty_terminal_scroll_viewport(
+  GhosttyTerminal terminal,
+  GhosttyTerminalScrollViewport behavior,
+) {
+  return GhosttyResult.fromValue(
+    _ghostty_terminal_scroll_viewport(terminal, behavior),
+  );
+}
 
 /// Derive a selection snapshot covering all selectable terminal content.
 ///
@@ -5665,8 +6426,19 @@ GhosttyResult ghostty_terminal_select_line(
 /// The returned selection is not installed as the terminal's current
 /// selection. It is a snapshot with the same lifetime rules as GhosttySelection.
 ///
+/// @code{.c}
+/// GhosttyGridRef ref = {0};
+/// ghostty_terminal_grid_ref(terminal, point, &ref);
+///
+/// GhosttySelection selection = {0};
+/// if (ghostty_terminal_select_output(terminal, &ref, &selection) == GHOSTTY_SUCCESS) {
+/// ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &selection);
+/// }
+/// @endcode
+///
 /// @param terminal The terminal handle (NULL returns GHOSTTY_INVALID_VALUE)
-/// @param ref Grid reference within command output to select
+/// @param ref Grid reference within command output to select (NULL returns
+/// GHOSTTY_INVALID_VALUE)
 /// @param[out] out_selection On success, receives the derived selection
 /// @return GHOSTTY_SUCCESS on success, GHOSTTY_NO_VALUE if the valid ref is
 /// not selectable command output, or GHOSTTY_INVALID_VALUE if the
@@ -5676,19 +6448,19 @@ GhosttyResult ghostty_terminal_select_line(
 @ffi.Native<
   ffi.Int Function(
     GhosttyTerminal,
-    GhosttyGridRef,
+    ffi.Pointer<GhosttyGridRef>,
     ffi.Pointer<GhosttySelection>,
   )
 >(symbol: 'ghostty_terminal_select_output')
 external int _ghostty_terminal_select_output(
   GhosttyTerminal terminal,
-  GhosttyGridRef ref,
+  ffi.Pointer<GhosttyGridRef> ref,
   ffi.Pointer<GhosttySelection> out_selection,
 );
 
 GhosttyResult ghostty_terminal_select_output(
   GhosttyTerminal terminal,
-  GhosttyGridRef ref,
+  ffi.Pointer<GhosttyGridRef> ref,
   ffi.Pointer<GhosttySelection> out_selection,
 ) {
   return GhosttyResult.fromValue(
@@ -5748,6 +6520,8 @@ GhosttyResult ghostty_terminal_select_word(
 ///
 /// @snippet c-vt-selection/src/main.c selection-word-between
 ///
+/// Full program: @ref c-vt-selection/src/main.c
+///
 /// The returned selection is not installed as the terminal's current
 /// selection. It is a snapshot with the same lifetime rules as GhosttySelection.
 ///
@@ -5785,7 +6559,7 @@ GhosttyResult ghostty_terminal_select_word_between(
 
 /// Adjust a selection snapshot using terminal selection semantics.
 ///
-/// This mutates the caller-provided GhosttySelection in place. The logical end
+/// This mutates your GhosttySelection in place. The logical end
 /// endpoint is always moved, regardless of whether the selection is forward or
 /// reversed visually. The input selection remains a snapshot: after adjustment,
 /// call ghostty_terminal_set() with GHOSTTY_TERMINAL_OPT_SELECTION to install it
@@ -5929,128 +6703,6 @@ GhosttyResult ghostty_terminal_selection_equal(
   );
 }
 
-/// Format a terminal selection into an allocated buffer.
-///
-/// This is a one-shot convenience API for formatting either the terminal's
-/// active selection or a caller-provided GhosttySelection without explicitly
-/// creating a GhosttyFormatter.
-///
-/// The returned buffer is allocated using allocator, or the default allocator
-/// if NULL is passed. The caller owns the returned buffer and must free it with
-/// ghostty_free(), passing the same allocator and returned length.
-/// Empty output returns GHOSTTY_SUCCESS with *out_ptr set to NULL and
-/// *out_len set to zero. This result can be passed to ghostty_free().
-///
-/// The returned bytes are not NUL-terminated. This supports plain text, VT, and
-/// HTML uniformly as byte output.
-///
-/// If options.selection is NULL and the terminal has no active selection, the
-/// function returns GHOSTTY_NO_VALUE and leaves out_ptr as NULL and out_len as 0.
-///
-/// @param terminal The terminal to read from (must not be NULL)
-/// @param allocator Allocator used for the returned buffer, or NULL for the default allocator
-/// @param options Selection formatting options
-/// @param out_ptr Receives the allocated output buffer (must not be NULL)
-/// @param out_len Receives the output length in bytes (must not be NULL)
-/// @return GHOSTTY_SUCCESS on success, or an error code on failure
-///
-/// @ingroup selection
-@ffi.Native<
-  ffi.Int Function(
-    GhosttyTerminal,
-    ffi.Pointer<GhosttyAllocator>,
-    GhosttyTerminalSelectionFormatOptions,
-    ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
-    ffi.Pointer<ffi.Size>,
-  )
->(symbol: 'ghostty_terminal_selection_format_alloc')
-external int _ghostty_terminal_selection_format_alloc(
-  GhosttyTerminal terminal,
-  ffi.Pointer<GhosttyAllocator> allocator,
-  GhosttyTerminalSelectionFormatOptions options,
-  ffi.Pointer<ffi.Pointer<ffi.Uint8>> out_ptr,
-  ffi.Pointer<ffi.Size> out_len,
-);
-
-GhosttyResult ghostty_terminal_selection_format_alloc(
-  GhosttyTerminal terminal,
-  ffi.Pointer<GhosttyAllocator> allocator,
-  GhosttyTerminalSelectionFormatOptions options,
-  ffi.Pointer<ffi.Pointer<ffi.Uint8>> out_ptr,
-  ffi.Pointer<ffi.Size> out_len,
-) {
-  return GhosttyResult.fromValue(
-    _ghostty_terminal_selection_format_alloc(
-      terminal,
-      allocator,
-      options,
-      out_ptr,
-      out_len,
-    ),
-  );
-}
-
-/// Format a terminal selection into a caller-provided buffer.
-///
-/// This is a one-shot convenience API for formatting either the terminal's
-/// active selection or a caller-provided GhosttySelection without explicitly
-/// creating a GhosttyFormatter.
-///
-/// Pass NULL for buf to query the required output size. In that case,
-/// out_written receives the required size and the function returns
-/// GHOSTTY_OUT_OF_SPACE.
-///
-/// If buf is too small, the function returns GHOSTTY_OUT_OF_SPACE and writes
-/// the required size to out_written. The caller can then retry with a larger
-/// buffer.
-///
-/// If options.selection is NULL and the terminal has no active selection, the
-/// function returns GHOSTTY_NO_VALUE.
-///
-/// @param terminal The terminal to read from (must not be NULL)
-/// @param options Selection formatting options
-/// @param buf Output buffer, or NULL to query required size
-/// @param buf_len Length of buf in bytes
-/// @param out_written Number of bytes written, or required size on
-/// GHOSTTY_OUT_OF_SPACE (must not be NULL)
-/// @return GHOSTTY_SUCCESS on success, or an error code on failure
-///
-/// @ingroup selection
-@ffi.Native<
-  ffi.Int Function(
-    GhosttyTerminal,
-    GhosttyTerminalSelectionFormatOptions,
-    ffi.Pointer<ffi.Uint8>,
-    ffi.Size,
-    ffi.Pointer<ffi.Size>,
-  )
->(symbol: 'ghostty_terminal_selection_format_buf')
-external int _ghostty_terminal_selection_format_buf(
-  GhosttyTerminal terminal,
-  GhosttyTerminalSelectionFormatOptions options,
-  ffi.Pointer<ffi.Uint8> buf,
-  int buf_len,
-  ffi.Pointer<ffi.Size> out_written,
-);
-
-GhosttyResult ghostty_terminal_selection_format_buf(
-  GhosttyTerminal terminal,
-  GhosttyTerminalSelectionFormatOptions options,
-  ffi.Pointer<ffi.Uint8> buf,
-  int buf_len,
-  ffi.Pointer<ffi.Size> out_written,
-) {
-  return GhosttyResult.fromValue(
-    _ghostty_terminal_selection_format_buf(
-      terminal,
-      options,
-      buf,
-      buf_len,
-      out_written,
-    ),
-  );
-}
-
 /// Get the current endpoint ordering of a selection snapshot.
 ///
 /// The selection's start and end grid refs must both be valid untracked
@@ -6152,18 +6804,40 @@ GhosttyResult ghostty_terminal_selection_ordered(
 /// write_pty callback and userdata pointer. The value is passed
 /// directly for pointer types (callbacks, userdata) or as a pointer
 /// to the value for non-pointer types (e.g. GhosttyString*).
-/// The behavior of a NULL value is specific to each option and is
-/// documented by the corresponding GhosttyTerminalOption value.
+///
+/// Passing NULL for `value` restores the option's default, the same value
+/// a new terminal starts with. Each GhosttyTerminalOption value documents
+/// its default. Callbacks and the userdata pointer default to NULL, so
+/// passing NULL removes them. GHOSTTY_TERMINAL_OPT_MODE and
+/// GHOSTTY_TERMINAL_OPT_MODE_DEFAULT have no default to restore, so they
+/// return GHOSTTY_INVALID_VALUE for NULL.
+///
+/// @code{.c}
+/// bool enabled = true;
+/// ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_GLYPH_PROTOCOL,
+/// &enabled);
+///
+/// // Later, turn it back off by restoring the default.
+/// ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_GLYPH_PROTOCOL, NULL);
+/// @endcode
 ///
 /// Callbacks are invoked synchronously during VT writes. Callbacks must not
 /// call ghostty_terminal_vt_write() or
-/// ghostty_terminal_vt_write_until() on the same terminal
-/// (no reentrancy).
+/// ghostty_terminal_vt_write_until() on the same terminal. The terminal is
+/// not reentrant, and nothing checks for this or reports an error. The
+/// bytes go into the parser in the middle of the sequence that called you,
+/// so they can be lost or make that sequence run a second time. See
+/// @ref guide-effects-rules.
 ///
-/// @param terminal The terminal handle (may be NULL, in which case this is a no-op)
+/// @param terminal The terminal handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param option The option to set
 /// @param value Pointer to the value to set (type depends on the option),
-/// or NULL to clear the option
+/// or NULL to restore the option's default
+/// @return GHOSTTY_SUCCESS on success, GHOSTTY_INVALID_VALUE if `terminal`
+/// is NULL or the value is invalid for the option,
+/// GHOSTTY_OUT_OF_MEMORY if copying the value fails, or
+/// GHOSTTY_UNSUPPORTED if `option` is not known to this version of
+/// the library
 ///
 /// @ingroup terminal
 @ffi.Native<
@@ -6199,8 +6873,8 @@ GhosttyResult ghostty_terminal_set(
 /// source; so the primary goal is to keep the terminal state consistent and
 /// not allow malformed input to corrupt or crash.
 ///
-/// @param terminal The terminal handle
-/// @param data Pointer to the data to write
+/// @param terminal The terminal handle (NULL does nothing)
+/// @param data Pointer to the data to write (NULL does nothing)
 /// @param len Length of the data in bytes
 ///
 /// @ingroup terminal
@@ -6237,92 +6911,15 @@ external void ghostty_terminal_vt_write(
 /// ends up in the same state as if you had called
 /// ghostty_terminal_vt_write() with all of it.
 ///
-/// ## Finding string content
+/// See @ref guide-custom-sequences-write-until for how to find string
+/// content, the cases that need care, and waiting for ground.
 ///
-/// After a START stop, the string's content begins at the first byte that
-/// was not consumed. For a Kitty graphics command that byte is `G`. For an
-/// OSC it is the first digit of the command number. An END stop consumes
-/// the byte that ended the string, which is not part of the content. A
-/// string can start in one call and end several calls later.
-///
-/// This loop handles one chunk of output and finds the content of the APC
-/// strings in it. DCS and OSC strings work the same way with their own
-/// flags:
-///
-/// @code{.c}
-/// uint32_t want = GHOSTTY_TERMINAL_BOUNDARY_APC_START |
-/// GHOSTTY_TERMINAL_BOUNDARY_APC_END;
-/// size_t off = 0;
-/// while (off < len) {
-/// GhosttyTerminalWriteStop stop =
-/// GHOSTTY_INIT_SIZED(GhosttyTerminalWriteStop);
-/// GhosttyResult r = ghostty_terminal_vt_write_until(
-/// terminal, data + off, len - off, want, &stop);
-/// if (r == GHOSTTY_NO_VALUE) {
-/// // No boundary in the rest of the chunk. Everything was consumed.
-/// break;
-/// }
-///
-/// off += stop.consumed;
-/// if (stop.reached & GHOSTTY_TERMINAL_BOUNDARY_APC_START) {
-/// // The content starts at data + off.
-/// }
-/// if (stop.reached & GHOSTTY_TERMINAL_BOUNDARY_APC_END) {
-/// // The ending byte is at data + off - 1. The content stops just
-/// // before it.
-/// }
-/// }
-/// @endcode
-///
-/// ## Strings that end with ESC
-///
-/// The usual string terminator is the two bytes `ESC \`. The call stops
-/// after the ESC with GHOSTTY_TERMINAL_STRING_END_ST_ESC and does not
-/// consume the `\`. The loop above needs no special case for this. The
-/// `\` is simply the first byte of the next call, where it completes the
-/// terminator and brings the stream back to ground.
-///
-/// ## DCS strings
-///
-/// A DCS_START stop lands on the introducer, before the header. The bytes
-/// after it are the parameters, intermediates and final byte of the header,
-/// then the payload. For `ESC P 1 ; 2 | data ESC \` the stop lands on `P`,
-/// and `1;2|` is the header that follows.
-///
-/// The string can end in its header. CAN, SUB, 0x9C, ESC or another 8-bit
-/// control byte there gives a DCS_END stop for a DCS that never had a
-/// payload. Past the header, only ESC, CAN and SUB end the string, and
-/// every other byte is payload, 8-bit bytes included. A 0x90 in the header
-/// restarts the header without ending the string, so it does not stop.
-///
-/// ## One byte that ends a string and starts another
-///
-/// An 8-bit introducer of a different kind inside an APC, or inside a DCS
-/// header, ends that string and starts the new one on the same byte. The
-/// stop has both an END flag and a START flag in `reached`, `end` is
-/// ABORTED and `introducer` is C1. The content of the new string begins
-/// right after the stop.
-///
-/// For example, in `ESC _ a 0x9D 2 ; t BEL` the 0x9D ends the APC and
-/// starts an OSC. Asking for APC_END and OSC_START gives one stop on the
-/// 0x9D with both flags set, `kind` APC and `byte` 0x9D. The OSC content
-/// `2;t` begins right after it, and the BEL then gives an OSC_END stop.
-/// GhosttyTerminalWriteStop.reached lists which bytes do this.
-///
-/// ## Waiting for ground
-///
-/// GHOSTTY_TERMINAL_BOUNDARY_GROUND is a state, not an event. If the
-/// stream is already at ground, the call returns GHOSTTY_SUCCESS right away
-/// with `consumed` set to 0. If you keep asking for ground with the same
-/// input, you never make progress. After a ground stop, write the next
-/// bytes without the GROUND flag, or with ghostty_terminal_vt_write().
-///
-/// @param terminal The terminal handle (must not be NULL)
+/// @param terminal The terminal handle (NULL returns GHOSTTY_INVALID_VALUE)
 /// @param data Pointer to the data to write, or NULL when len is zero
 /// @param len Length of the data in bytes
 /// @param boundaries GhosttyTerminalBoundary flags to stop at. Must be
 /// nonzero and contain only defined flags.
-/// @param[out] out Where the call stopped. Must not be NULL, and its `size`
+/// @param[out] out Where the call stopped. NULL returns GHOSTTY_INVALID_VALUE. Its `size`
 /// must be set with GHOSTTY_INIT_SIZED().
 /// @return GHOSTTY_SUCCESS if a boundary was reached.
 /// GHOSTTY_NO_VALUE if all input was consumed without reaching a
@@ -6522,6 +7119,25 @@ GhosttyResult ghostty_tracked_grid_ref_snapshot(
 /// describe the current linked build and are not a cross-version stability
 /// promise.
 ///
+/// Every key enum also has a `keys` object. A key enum is the enum that a
+/// `_get`, `_set` or `_get_multi` function takes to pick a value, such as
+/// GhosttyTerminalData or GhosttyTerminalOption. Each key lists its
+/// `direction` and the `type` that its `void *` value points at:
+///
+/// - An `"out"` key is read. Pass a pointer to storage of `type`, and the
+/// library writes the value there.
+/// - An `"in"` key is set. Pass a pointer to a value of `type`, and the
+/// library reads it. ghostty_formatter_get() also takes these keys, and
+/// writes a value of the same `type`.
+/// - A `type` of `opaque` is an untyped pointer, such as userdata. Pass the
+/// pointer itself.
+/// - A `type` that names a `callback` descriptor sets a callback. Pass the
+/// function pointer itself, not a pointer to it.
+///
+/// Callback descriptors, such as GhosttyTerminalBellFn, describe a function
+/// pointer typedef. `params` lists the parameter types in order and `return`
+/// gives the return type. Both use the same type references as struct fields.
+///
 /// The formal format is defined by the
 /// <a href="types.schema.json">libghostty-vt ABI manifest JSON Schema</a>.
 ///
@@ -6538,14 +7154,26 @@ GhosttyResult ghostty_tracked_grid_ref_snapshot(
 /// "GhosttyRenderStateData": {
 /// "kind": "enum", "size": 4, "align": 4,
 /// "underlying": "i32", "prefix": "GHOSTTY_RENDER_STATE_DATA_",
-/// "values": { "INVALID": 0, "DIRTY": 3, "MAX_VALUE": 2147483647 }
+/// "values": { "INVALID": 0, "DIRTY": 3, "MAX_VALUE": 2147483647 },
+/// "keys": {
+/// "DIRTY": { "direction": "out", "type": "GhosttyRenderStateDirty" }
+/// }
+/// },
+/// "GhosttyTerminalBellFn": {
+/// "kind": "callback", "size": 4, "align": 4,
+/// "params": [
+/// { "type": "GhosttyTerminal" },
+/// { "type": "pointer", "elem": "opaque", "const": false,
+/// "nullable": true }
+/// ],
+/// "return": { "type": "void" }
 /// },
 /// "GhosttyStyleColor": {
-/// "kind": "struct", "size": 16, "align": 8,
+/// "kind": "struct", "size": 4, "align": 1,
 /// "fields": {
-/// "tag": { "offset": 0, "size": 4,
+/// "tag": { "offset": 0, "size": 1,
 /// "type": "GhosttyStyleColorTag" },
-/// "value": { "offset": 8, "size": 8,
+/// "value": { "offset": 1, "size": 3,
 /// "type": "GhosttyStyleColorValue", "tag": "tag",
 /// "arms": { "NONE": null, "PALETTE": "palette",
 /// "RGB": "rgb" } }
@@ -6558,6 +7186,8 @@ GhosttyResult ghostty_tracked_grid_ref_snapshot(
 /// The returned pointer is valid for the lifetime of the process.
 ///
 /// @return Pointer to the null-terminated JSON string.
+///
+/// @ingroup core_types
 @ffi.Native<ffi.Pointer<ffi.Char> Function()>()
 external ffi.Pointer<ffi.Char> ghostty_type_json();
 
@@ -6636,6 +7266,14 @@ external int ghostty_unicode_codepoint_width(int cp);
 /// cluster is a valid emoji variation sequence base (per Unicode
 /// emoji-variation-sequences.txt). Invalid variation selectors are
 /// ignored entirely.
+/// - A skin tone modifier (U+1F3FB through U+1F3FF) that continues a
+/// cluster forces it wide (2), just like VS16. A modifier asks for the
+/// emoji form of the codepoint before it, so U+261D U+1F3FB (index
+/// pointing up, light skin tone) is 2 cells wide even though U+261D on
+/// its own is 1. A modifier only continues a cluster after an emoji that
+/// accepts skin tones, or after a Prepend codepoint such as U+0600.
+/// After anything else, such as "a", it starts a new cluster, which is
+/// 2 cells wide on its own.
 /// - Any other continuation codepoint that contributes to grapheme width
 /// forces the cluster wide (2). Note this means cluster width is NOT the
 /// maximum of per-codepoint widths: some continuation marks have narrow
@@ -6672,6 +7310,33 @@ external int ghostty_unicode_grapheme_width(
   int len,
   ffi.Pointer<ffi.Uint8> width,
 );
+
+/// Get the full version of the library as a string.
+///
+/// This is the version of the library your program loaded, which can
+/// differ from the GHOSTTY_VT_VERSION of the headers it was compiled
+/// against. See @ref version "Version" for when that matters.
+///
+/// A release returns its version, such as "1.0.0". A development build
+/// also has a pre-release and build suffix, such as "1.1.0-dev+abc1234".
+///
+/// This returns the same text as GHOSTTY_BUILD_INFO_VERSION_STRING, but
+/// as a null-terminated string that you can pass straight to `printf` or
+/// to other languages. To get the version as numbers, use
+/// ghostty_build_info() with GHOSTTY_BUILD_INFO_VERSION_MAJOR and the
+/// values that follow it.
+///
+/// @code
+/// printf("Using libghostty-vt %s\n", ghostty_version());
+/// @endcode
+///
+/// @return The version string. It is never NULL, is owned by the
+/// library, and stays valid for as long as the library is
+/// loaded. Do not free it.
+///
+/// @ingroup build_info
+@ffi.Native<ffi.Pointer<ffi.Char> Function()>()
+external ffi.Pointer<ffi.Char> ghostty_version();
 
 const int GHOSTTY_COLOR_NAMED_BLACK = 0;
 
@@ -6797,6 +7462,42 @@ const int GHOSTTY_DA_FEATURE_WINDOWING = 18;
 
 const int GHOSTTY_ENUM_MAX_VALUE = 2147483647;
 
+const int GHOSTTY_FORMATTER_EXTRAS_ALL = 4095;
+
+const int GHOSTTY_FORMATTER_EXTRAS_DEFAULT = 385;
+
+const int GHOSTTY_FORMATTER_EXTRAS_NONE = 0;
+
+const int GHOSTTY_FORMATTER_EXTRA_CHARSETS = 2048;
+
+const int GHOSTTY_FORMATTER_EXTRA_CURSOR = 64;
+
+const int GHOSTTY_FORMATTER_EXTRA_HYPERLINK = 256;
+
+const int GHOSTTY_FORMATTER_EXTRA_KEYBOARD = 32;
+
+const int GHOSTTY_FORMATTER_EXTRA_KITTY_KEYBOARD = 1024;
+
+const int GHOSTTY_FORMATTER_EXTRA_MODES = 2;
+
+const int GHOSTTY_FORMATTER_EXTRA_PALETTE = 1;
+
+const int GHOSTTY_FORMATTER_EXTRA_PROTECTION = 512;
+
+const int GHOSTTY_FORMATTER_EXTRA_PWD = 16;
+
+const int GHOSTTY_FORMATTER_EXTRA_SCROLLING_REGION = 4;
+
+const int GHOSTTY_FORMATTER_EXTRA_STYLE = 128;
+
+const int GHOSTTY_FORMATTER_EXTRA_TABSTOPS = 8;
+
+const int GHOSTTY_IMAGE_LAYER_MASK_ABOVE_TEXT = 4;
+
+const int GHOSTTY_IMAGE_LAYER_MASK_BELOW_BACKGROUND = 1;
+
+const int GHOSTTY_IMAGE_LAYER_MASK_BELOW_TEXT = 2;
+
 const int GHOSTTY_KITTY_KEY_ALL = 31;
 
 const int GHOSTTY_KITTY_KEY_DISABLED = 0;
@@ -6831,31 +7532,48 @@ const int GHOSTTY_MODS_SUPER = 8;
 
 const int GHOSTTY_MODS_SUPER_SIDE = 512;
 
-/// Custom memory allocator.
+const int GHOSTTY_STYLE_FLAG_BLINK = 8;
+
+const int GHOSTTY_STYLE_FLAG_BOLD = 1;
+
+const int GHOSTTY_STYLE_FLAG_FAINT = 4;
+
+const int GHOSTTY_STYLE_FLAG_INVERSE = 16;
+
+const int GHOSTTY_STYLE_FLAG_INVISIBLE = 32;
+
+const int GHOSTTY_STYLE_FLAG_ITALIC = 2;
+
+const int GHOSTTY_STYLE_FLAG_OVERLINE = 128;
+
+const int GHOSTTY_STYLE_FLAG_STRIKETHROUGH = 64;
+
+const int GHOSTTY_STYLE_UNDERLINE_MASK = 1792;
+
+const int GHOSTTY_STYLE_UNDERLINE_SHIFT = 8;
+
+const String GHOSTTY_VT_VERSION = '1.0.2';
+
+const int GHOSTTY_VT_VERSION_MAJOR = 1;
+
+const int GHOSTTY_VT_VERSION_MINOR = 0;
+
+const int GHOSTTY_VT_VERSION_PATCH = 2;
+
+/// A custom allocator: a vtable and the context it operates on.
 ///
-/// For functions that take an allocator pointer, a NULL pointer indicates
-/// that the default allocator should be used. The default allocator will
-/// be libc malloc/free if we're linking to libc. If libc isn't linked,
-/// a custom allocator is used (currently Zig's SMP allocator). On native
-/// freestanding targets, the default allocator always fails instead.
+/// Pass a pointer to one of these to any function that takes an allocator,
+/// or pass NULL to use the default allocator described in @ref memory-default.
+/// The library does not copy the allocator. It must stay valid for as long
+/// as anything allocated with it is in use.
 ///
 /// @ingroup allocator
-///
-/// Usage example:
-/// @code
-/// GhosttyAllocator allocator = {
-/// .vtable = &my_allocator_vtable,
-/// .ctx = my_allocator_state
-/// };
-/// @endcode
 final class GhosttyAllocator extends ffi.Struct {
-  /// Opaque context pointer passed to all vtable functions.
-  /// This allows the allocator implementation to maintain state
-  /// or reference external resources needed for memory management.
+  /// Your allocator's state, passed unchanged to every vtable function.
+  /// May be NULL if your allocator has no state.
   external ffi.Pointer<ffi.Void> ctx;
 
-  /// Pointer to the allocator's vtable containing function pointers
-  /// for memory operations (alloc, resize, remap, free).
+  /// The functions that implement this allocator. Must not be NULL.
   external ffi.Pointer<GhosttyAllocatorVtable> vtable;
 
   static ffi.Pointer<GhosttyAllocator> $allocate(
@@ -6867,220 +7585,235 @@ final class GhosttyAllocator extends ffi.Struct {
     ..ref.vtable = vtable;
 }
 
-/// Function table for custom memory allocator operations.
+/// Allocate a block of memory.
 ///
-/// This vtable defines the interface for a custom memory allocator. All
-/// function pointers must be valid and non-NULL.
+/// This is the `alloc` function of a GhosttyAllocatorVtable. It's required.
+///
+/// @param ctx The allocator's context pointer
+/// @param len Number of bytes to allocate
+/// @param alignment The block's address must be a multiple of
+/// `1 << alignment` bytes. See @ref memory-alignment.
+/// @param ret_addr Address of the requesting code, or 0. Safe to ignore.
+/// @return The new block, or NULL if it could not be allocated
 ///
 /// @ingroup allocator
+typedef GhosttyAllocatorAllocFn =
+    ffi.Pointer<ffi.NativeFunction<GhosttyAllocatorAllocFnFunction>>;
+typedef GhosttyAllocatorAllocFnFunction =
+    ffi.Pointer<ffi.Void> Function(
+      ffi.Pointer<ffi.Void> ctx,
+      ffi.Size len,
+      ffi.Uint8 alignment,
+      ffi.UintPtr ret_addr,
+    );
+typedef DartGhosttyAllocatorAllocFnFunction =
+    ffi.Pointer<ffi.Void> Function(
+      ffi.Pointer<ffi.Void> ctx,
+      int len,
+      int alignment,
+      int ret_addr,
+    );
+
+/// Free a block.
 ///
-/// If you're not going to use a custom allocator, you can ignore all of
-/// this. All functions that take an allocator pointer allow NULL to use a
-/// default allocator. Native freestanding builds must provide an allocator
-/// for operations that allocate memory.
+/// This is the `free` function of a GhosttyAllocatorVtable. It's required.
+/// After it returns, the library never uses `memory` again.
 ///
-/// The interface is based on the Zig allocator interface. I'll say up front
-/// that it is easy to look at this interface and think "wow, this is really
-/// overcomplicated". The reason for this complexity is well thought out by
-/// the Zig folks, and it enables a diverse set of allocation strategies
-/// as shown by the Zig ecosystem. As a consolation, please note that many
-/// of the arguments are only needed for advanced use cases and can be
-/// safely ignored in simple implementations. For example, if you look at
-/// the Zig implementation of the libc allocator in `lib/std/heap.zig`
-/// (search for CAllocator), you'll see it is very simple.
+/// @param ctx The allocator's context pointer
+/// @param memory Start of a block returned by `alloc` or `remap`
+/// @param memory_len Current length of the block
+/// @param alignment The alignment the block was allocated with
+/// @param ret_addr Address of the requesting code, or 0. Safe to ignore.
 ///
-/// We chose to align with the Zig allocator interface because:
+/// @ingroup allocator
+typedef GhosttyAllocatorFreeFn =
+    ffi.Pointer<ffi.NativeFunction<GhosttyAllocatorFreeFnFunction>>;
+typedef GhosttyAllocatorFreeFnFunction =
+    ffi.Void Function(
+      ffi.Pointer<ffi.Void> ctx,
+      ffi.Pointer<ffi.Void> memory,
+      ffi.Size memory_len,
+      ffi.Uint8 alignment,
+      ffi.UintPtr ret_addr,
+    );
+typedef DartGhosttyAllocatorFreeFnFunction =
+    void Function(
+      ffi.Pointer<ffi.Void> ctx,
+      ffi.Pointer<ffi.Void> memory,
+      int memory_len,
+      int alignment,
+      int ret_addr,
+    );
+
+/// Grow or shrink a block, moving it if that is cheaper than a copy.
 ///
-/// 1. It is a proven interface that serves a wide variety of use cases
-/// in the real world via the Zig ecosystem. It's shown to work.
+/// This is the `remap` function of a GhosttyAllocatorVtable. It's optional,
+/// and leaving it NULL is the same as always returning NULL.
 ///
-/// 2. Our core implementation itself is Zig, and this lets us very
-/// cheaply and easily convert between C and Zig allocators.
+/// Unlike GhosttyAllocatorResizeFn, this may return a new address, for example
+/// after remapping virtual memory pages. The block must hold the old contents
+/// at that address, and the old address is no longer valid.
 ///
-/// NOTE(mitchellh): In the future, we can have default implementations of
-/// resize/remap and allow those to be null.
+/// Return NULL when the only way to do it would be to allocate, copy, and free.
+/// The library does that itself, so there is no benefit in doing it here.
+///
+/// @param ctx The allocator's context pointer
+/// @param memory Start of a block returned by `alloc` or `remap`
+/// @param memory_len Current length of the block
+/// @param alignment The alignment the block was allocated with
+/// @param new_len Requested length, always greater than zero
+/// @param ret_addr Address of the requesting code, or 0. Safe to ignore.
+/// @return The resized block, or NULL to let the library copy instead
+///
+/// @ingroup allocator
+typedef GhosttyAllocatorRemapFn =
+    ffi.Pointer<ffi.NativeFunction<GhosttyAllocatorRemapFnFunction>>;
+typedef GhosttyAllocatorRemapFnFunction =
+    ffi.Pointer<ffi.Void> Function(
+      ffi.Pointer<ffi.Void> ctx,
+      ffi.Pointer<ffi.Void> memory,
+      ffi.Size memory_len,
+      ffi.Uint8 alignment,
+      ffi.Size new_len,
+      ffi.UintPtr ret_addr,
+    );
+typedef DartGhosttyAllocatorRemapFnFunction =
+    ffi.Pointer<ffi.Void> Function(
+      ffi.Pointer<ffi.Void> ctx,
+      ffi.Pointer<ffi.Void> memory,
+      int memory_len,
+      int alignment,
+      int new_len,
+      int ret_addr,
+    );
+
+/// Try to grow or shrink a block without moving it.
+///
+/// This is the `resize` function of a GhosttyAllocatorVtable. It's optional,
+/// and leaving it NULL is the same as always returning false.
+///
+/// Return true only if the block at `memory` is now `new_len` bytes long at
+/// the same address. Return false if that would require moving it. The library
+/// then decides whether to allocate a new block and copy.
+///
+/// For example, an arena that hands out memory from one buffer can resize its
+/// most recent block, because nothing comes after it:
+///
+/// @code{.c}
+/// typedef struct {
+/// uint8_t* base;
+/// size_t used;
+/// size_t capacity;
+/// } Arena;
+///
+/// static bool arena_resize(void* ctx, void* memory, size_t memory_len,
+/// uint8_t alignment, size_t new_len,
+/// uintptr_t ret_addr) {
+/// (void)alignment;
+/// (void)ret_addr;
+/// Arena* arena = ctx;
+/// size_t start = (size_t)((uint8_t*)memory - arena->base);
+///
+/// // Only the last block can change size in place.
+/// if (start + memory_len != arena->used) return false;
+/// if (start + new_len > arena->capacity) return false;
+///
+/// arena->used = start + new_len;
+/// return true;
+/// }
+/// @endcode
+///
+/// @param ctx The allocator's context pointer
+/// @param memory Start of a block returned by `alloc` or `remap`
+/// @param memory_len Current length of the block
+/// @param alignment The alignment the block was allocated with
+/// @param new_len Requested length, always greater than zero
+/// @param ret_addr Address of the requesting code, or 0. Safe to ignore.
+/// @return true if the block was resized in place, false otherwise
+///
+/// @ingroup allocator
+typedef GhosttyAllocatorResizeFn =
+    ffi.Pointer<ffi.NativeFunction<GhosttyAllocatorResizeFnFunction>>;
+typedef GhosttyAllocatorResizeFnFunction =
+    ffi.Bool Function(
+      ffi.Pointer<ffi.Void> ctx,
+      ffi.Pointer<ffi.Void> memory,
+      ffi.Size memory_len,
+      ffi.Uint8 alignment,
+      ffi.Size new_len,
+      ffi.UintPtr ret_addr,
+    );
+typedef DartGhosttyAllocatorResizeFnFunction =
+    bool Function(
+      ffi.Pointer<ffi.Void> ctx,
+      ffi.Pointer<ffi.Void> memory,
+      int memory_len,
+      int alignment,
+      int new_len,
+      int ret_addr,
+    );
+
+/// The functions that make up a custom allocator.
+///
+/// `alloc` and `free` are required. `resize` and `remap` are optional, and
+/// when they are NULL the library grows memory by allocating a new block,
+/// copying, and freeing the old one. See @ref memory-custom for a complete
+/// example and @ref memory-alignment for an explanation of `alignment`.
+///
+/// Every function receives the `ctx` pointer from the GhosttyAllocator it
+/// belongs to. When the library resizes, remaps, or frees memory, it always
+/// passes the same `alignment` it used for the original allocation and the
+/// current length of the block, so your allocator does not need to record
+/// either.
+///
+/// Every function also receives `ret_addr`, the address of the code that
+/// requested the memory, or 0 if it is unknown. Allocators that track
+/// leaks or report where memory came from can use it. Most allocators
+/// ignore it.
+///
+/// Initialize the whole struct to zero before setting the fields you use,
+/// so the reserved slots are NULL.
+///
+/// The interface matches Zig's `std.mem.Allocator`. The library is written
+/// in Zig, so this lets it use your allocator directly, and it is an
+/// interface already proven by a wide range of allocators in the Zig
+/// ecosystem. Simple allocators can ignore most of the arguments. Zig's
+/// own libc allocator (CAllocator in `lib/std/heap.zig`) is a good short
+/// reference.
+///
+/// @ingroup allocator
 final class GhosttyAllocatorVtable extends ffi.Struct {
-  /// Return a pointer to `len` bytes with specified `alignment`, or return
-  /// `NULL` indicating the allocation failed.
-  ///
-  /// @param ctx The allocator context
-  /// @param len Number of bytes to allocate
-  /// @param alignment Required alignment for the allocation, as the number
-  /// of low bits of the returned address that must be zero. This is not
-  /// a byte count: convert it with `1 << alignment` before passing it to
-  /// aligned_alloc or posix_memalign. For example:
-  /// - 1: the lowest bit must be zero (2-byte aligned)
-  /// - 2: the lowest two bits must be zero (4-byte aligned)
-  /// - 4: the lowest four bits must be zero (16-byte aligned)
-  /// This matches Zig's `std.mem.Alignment`.
-  /// @param ret_addr First return address of the allocation call stack (0 if not provided)
-  /// @return Pointer to allocated memory, or NULL if allocation failed
-  external ffi.Pointer<
-    ffi.NativeFunction<
-      ffi.Pointer<ffi.Void> Function(
-        ffi.Pointer<ffi.Void> ctx,
-        ffi.Size len,
-        ffi.Uint8 alignment,
-        ffi.UintPtr ret_addr,
-      )
-    >
-  >
-  alloc;
+  /// Allocates a block. Required.
+  external GhosttyAllocatorAllocFn alloc;
 
-  /// Attempt to expand or shrink memory in place.
-  ///
-  /// `memory_len` must equal the length requested from the most recent
-  /// successful call to `alloc`, `resize`, or `remap`. `alignment` must
-  /// equal the same value that was passed as the `alignment` parameter to
-  /// the original `alloc` call.
-  ///
-  /// `new_len` must be greater than zero.
-  ///
-  /// @param ctx The allocator context
-  /// @param memory Pointer to the memory block to resize
-  /// @param memory_len Current size of the memory block
-  /// @param alignment Alignment (must match original allocation)
-  /// @param new_len New requested size
-  /// @param ret_addr First return address of the allocation call stack (0 if not provided)
-  /// @return true if resize was successful in-place, false if relocation would be required
-  external ffi.Pointer<
-    ffi.NativeFunction<
-      ffi.Bool Function(
-        ffi.Pointer<ffi.Void> ctx,
-        ffi.Pointer<ffi.Void> memory,
-        ffi.Size memory_len,
-        ffi.Uint8 alignment,
-        ffi.Size new_len,
-        ffi.UintPtr ret_addr,
-      )
-    >
-  >
-  resize;
+  /// Resizes a block without moving it. Optional.
+  external GhosttyAllocatorResizeFn resize;
 
-  /// Attempt to expand or shrink memory, allowing relocation.
-  ///
-  /// `memory_len` must equal the length requested from the most recent
-  /// successful call to `alloc`, `resize`, or `remap`. `alignment` must
-  /// equal the same value that was passed as the `alignment` parameter to
-  /// the original `alloc` call.
-  ///
-  /// A non-`NULL` return value indicates the resize was successful. The
-  /// allocation may have same address, or may have been relocated. In either
-  /// case, the allocation now has size of `new_len`. A `NULL` return value
-  /// indicates that the resize would be equivalent to allocating new memory,
-  /// copying the bytes from the old memory, and then freeing the old memory.
-  /// In such case, it is more efficient for the caller to perform the copy.
-  ///
-  /// `new_len` must be greater than zero.
-  ///
-  /// @param ctx The allocator context
-  /// @param memory Pointer to the memory block to remap
-  /// @param memory_len Current size of the memory block
-  /// @param alignment Alignment (must match original allocation)
-  /// @param new_len New requested size
-  /// @param ret_addr First return address of the allocation call stack (0 if not provided)
-  /// @return Pointer to resized memory (may be relocated), or NULL if manual copy is needed
-  external ffi.Pointer<
-    ffi.NativeFunction<
-      ffi.Pointer<ffi.Void> Function(
-        ffi.Pointer<ffi.Void> ctx,
-        ffi.Pointer<ffi.Void> memory,
-        ffi.Size memory_len,
-        ffi.Uint8 alignment,
-        ffi.Size new_len,
-        ffi.UintPtr ret_addr,
-      )
-    >
-  >
-  remap;
+  /// Resizes a block and may move it. Optional.
+  external GhosttyAllocatorRemapFn remap;
 
-  /// Free and invalidate a region of memory.
-  ///
-  /// `memory_len` must equal the length requested from the most recent
-  /// successful call to `alloc`, `resize`, or `remap`. `alignment` must
-  /// equal the same value that was passed as the `alignment` parameter to
-  /// the original `alloc` call.
-  ///
-  /// @param ctx The allocator context
-  /// @param memory Pointer to the memory block to free
-  /// @param memory_len Size of the memory block
-  /// @param alignment Alignment (must match original allocation)
-  /// @param ret_addr First return address of the allocation call stack (0 if not provided)
-  external ffi.Pointer<
-    ffi.NativeFunction<
-      ffi.Void Function(
-        ffi.Pointer<ffi.Void> ctx,
-        ffi.Pointer<ffi.Void> memory,
-        ffi.Size memory_len,
-        ffi.Uint8 alignment,
-        ffi.UintPtr ret_addr,
-      )
-    >
-  >
-  free;
+  /// Frees a block. Required.
+  external GhosttyAllocatorFreeFn free;
 
-  static ffi.Pointer<GhosttyAllocatorVtable> $allocate(
-    ffi.Allocator $allocator, {
-    required ffi.Pointer<
-      ffi.NativeFunction<
-        ffi.Pointer<ffi.Void> Function(
-          ffi.Pointer<ffi.Void> ctx,
-          ffi.Size len,
-          ffi.Uint8 alignment,
-          ffi.UintPtr ret_addr,
-        )
-      >
-    >
-    alloc,
-    required ffi.Pointer<
-      ffi.NativeFunction<
-        ffi.Bool Function(
-          ffi.Pointer<ffi.Void> ctx,
-          ffi.Pointer<ffi.Void> memory,
-          ffi.Size memory_len,
-          ffi.Uint8 alignment,
-          ffi.Size new_len,
-          ffi.UintPtr ret_addr,
-        )
-      >
-    >
-    resize,
-    required ffi.Pointer<
-      ffi.NativeFunction<
-        ffi.Pointer<ffi.Void> Function(
-          ffi.Pointer<ffi.Void> ctx,
-          ffi.Pointer<ffi.Void> memory,
-          ffi.Size memory_len,
-          ffi.Uint8 alignment,
-          ffi.Size new_len,
-          ffi.UintPtr ret_addr,
-        )
-      >
-    >
-    remap,
-    required ffi.Pointer<
-      ffi.NativeFunction<
-        ffi.Void Function(
-          ffi.Pointer<ffi.Void> ctx,
-          ffi.Pointer<ffi.Void> memory,
-          ffi.Size memory_len,
-          ffi.Uint8 alignment,
-          ffi.UintPtr ret_addr,
-        )
-      >
-    >
-    free,
-  }) => $allocator<GhosttyAllocatorVtable>()
-    ..ref.alloc = alloc
-    ..ref.resize = resize
-    ..ref.remap = remap
-    ..ref.free = free;
+  /// Reserved for future versions. Must be NULL.
+  ///
+  /// These slots let a future release add new allocator functions
+  /// without changing the size of this struct. The library ignores any
+  /// slot it does not know about, so leaving them NULL keeps your code
+  /// working with future versions.
+  ///
+  /// Debug builds of the library stop with an error if a reserved slot
+  /// is not NULL, to catch a vtable that was not zero-initialized.
+  @ffi.Array.multi([4])
+  external ffi.Array<ffi.Pointer<ffi.Void>> reserved;
 }
 
 /// A caller-provided byte buffer.
 ///
 /// APIs that write to this type use `len` for the number of bytes written on
 /// GHOSTTY_SUCCESS and the required byte capacity on GHOSTTY_OUT_OF_SPACE.
+///
+/// @ingroup core_types
 final class GhosttyBuffer extends ffi.Struct {
   /// Destination buffer for bytes. May be NULL when cap is 0 to query required size.
   external ffi.Pointer<ffi.Uint8> ptr;
@@ -7116,7 +7849,10 @@ enum GhosttyBuildInfo {
   /// Output type: bool *
   GHOSTTY_BUILD_INFO_SIMD(1),
 
-  /// Whether Kitty graphics protocol support is available.
+  /// Whether this build includes the `%kitty_graphics` feature, which
+  /// provides the Kitty graphics protocol and the `ghostty_kitty_graphics_*`
+  /// functions. It is always false on targets without an operating system,
+  /// such as wasm32-freestanding. See @ref features.
   ///
   /// Output type: bool *
   GHOSTTY_BUILD_INFO_KITTY_GRAPHICS(2),
@@ -7162,6 +7898,65 @@ enum GhosttyBuildInfo {
   ///
   /// Output type: GhosttyString *
   GHOSTTY_BUILD_INFO_VERSION_BUILD(10),
+
+  /// Whether this build includes the `%snapshot` feature, which provides
+  /// the `ghostty_snapshot_*` functions. See @ref features.
+  ///
+  /// Output type: bool *
+  GHOSTTY_BUILD_INFO_FEATURE_SNAPSHOT(11),
+
+  /// Whether this build includes the `%formatter` feature, which provides
+  /// the `ghostty_formatter_*` functions. See @ref features.
+  ///
+  /// Output type: bool *
+  GHOSTTY_BUILD_INFO_FEATURE_FORMATTER(12),
+
+  /// Whether this build includes the `%selection` feature, which provides
+  /// the `ghostty_terminal_select_*`, `ghostty_terminal_selection_*` and
+  /// `ghostty_selection_gesture_*` functions. See @ref features.
+  ///
+  /// Output type: bool *
+  GHOSTTY_BUILD_INFO_FEATURE_SELECTION(13),
+
+  /// Whether this build includes the `%search` feature, which provides the
+  /// `ghostty_search_*` functions. See @ref features.
+  ///
+  /// Output type: bool *
+  GHOSTTY_BUILD_INFO_FEATURE_SEARCH(14),
+
+  /// Whether this build includes the `%render_state` feature, which provides
+  /// the `ghostty_render_state_*` functions. See @ref features.
+  ///
+  /// Output type: bool *
+  GHOSTTY_BUILD_INFO_FEATURE_RENDER_STATE(15),
+
+  /// Whether this build includes the `%input_encode` feature, which provides
+  /// the key, mouse, focus and paste encoding functions. See
+  /// @ref features for the full list.
+  ///
+  /// Output type: bool *
+  GHOSTTY_BUILD_INFO_FEATURE_INPUT_ENCODE(16),
+
+  /// Whether this build includes the `%color` feature, which provides the
+  /// `ghostty_color_*` functions. See @ref features.
+  ///
+  /// Output type: bool *
+  GHOSTTY_BUILD_INFO_FEATURE_COLOR(17),
+
+  /// Whether this build includes the `%grid_introspection` feature, which
+  /// provides the `ghostty_grid_ref_*`, `ghostty_tracked_grid_ref_*`,
+  /// `ghostty_cell_get*` and `ghostty_row_get*` functions. See
+  /// @ref features for the full list.
+  ///
+  /// Output type: bool *
+  GHOSTTY_BUILD_INFO_FEATURE_GRID_INTROSPECTION(18),
+
+  /// Whether this build includes the `%glyph_protocol` feature, which lets
+  /// applications register custom glyphs with Ghostty's glyph protocol. It
+  /// has no functions of its own. See @ref features.
+  ///
+  /// Output type: bool *
+  GHOSTTY_BUILD_INFO_FEATURE_GLYPH_PROTOCOL(19),
   GHOSTTY_BUILD_INFO_MAX_VALUE(2147483647);
 
   final int value;
@@ -7179,6 +7974,15 @@ enum GhosttyBuildInfo {
     8 => GHOSTTY_BUILD_INFO_VERSION_PATCH,
     9 => GHOSTTY_BUILD_INFO_VERSION_PRE,
     10 => GHOSTTY_BUILD_INFO_VERSION_BUILD,
+    11 => GHOSTTY_BUILD_INFO_FEATURE_SNAPSHOT,
+    12 => GHOSTTY_BUILD_INFO_FEATURE_FORMATTER,
+    13 => GHOSTTY_BUILD_INFO_FEATURE_SELECTION,
+    14 => GHOSTTY_BUILD_INFO_FEATURE_SEARCH,
+    15 => GHOSTTY_BUILD_INFO_FEATURE_RENDER_STATE,
+    16 => GHOSTTY_BUILD_INFO_FEATURE_INPUT_ENCODE,
+    17 => GHOSTTY_BUILD_INFO_FEATURE_COLOR,
+    18 => GHOSTTY_BUILD_INFO_FEATURE_GRID_INTROSPECTION,
+    19 => GHOSTTY_BUILD_INFO_FEATURE_GLYPH_PROTOCOL,
     2147483647 => GHOSTTY_BUILD_INFO_MAX_VALUE,
     _ => throw ArgumentError('Unknown value for GhosttyBuildInfo: $value'),
   };
@@ -7265,7 +8069,7 @@ enum GhosttyCellData {
 
   /// The style ID for the cell (for use with style lookups).
   ///
-  /// Output type: uint16_t *
+  /// Output type: GhosttyStyleId * (uint16_t *)
   GHOSTTY_CELL_DATA_STYLE_ID(6),
 
   /// Whether the cell has a hyperlink.
@@ -7414,7 +8218,7 @@ final class GhosttyCellsView extends ffi.Struct {
 ///
 /// This struct has a frozen layout and will not gain fields in future versions.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 final class GhosttyClipboardContent extends ffi.Struct {
   /// MIME type of the representation.
   external GhosttyString mime;
@@ -7428,7 +8232,7 @@ final class GhosttyClipboardContent extends ffi.Struct {
 /// Protocol-specific destination identifiers are normalized to these values
 /// before the clipboard write callback is invoked.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 enum GhosttyClipboardLocation {
   /// The standard system clipboard.
   GHOSTTY_CLIPBOARD_LOCATION_STANDARD(0),
@@ -7456,9 +8260,7 @@ enum GhosttyClipboardLocation {
 
 /// A synchronous request to read clipboard contents.
 ///
-/// This is a sized struct. The callback must only access fields present in the
-/// size reported by `size`. The request is borrowed and valid only for the
-/// callback duration.
+/// The request is borrowed and only valid until the callback returns.
 ///
 /// The read is answered by calling `reply` with this request and a
 /// GhosttyClipboardReadReply. This must happen before the callback returns;
@@ -7466,12 +8268,13 @@ enum GhosttyClipboardLocation {
 /// ignored. Returning without replying answers the program with an empty
 /// clipboard (OSC 52) or EPERM (OSC 5522).
 ///
-/// @ingroup terminal
+/// This struct has a frozen layout and will never gain fields. It is 72 bytes
+/// on 64-bit targets and 36 bytes on wasm32. If a later version of
+/// libghostty-vt has more to report, it will add a new option with a new
+/// struct, and this callback will keep receiving this struct unchanged.
+///
+/// @ingroup effects
 final class GhosttyClipboardRead extends ffi.Struct {
-  /// Size of this struct in bytes.
-  @ffi.Size()
-  external int size;
-
   /// Clipboard to read.
   @ffi.UnsignedInt()
   external int locationAsInt;
@@ -7499,7 +8302,7 @@ final class GhosttyClipboardRead extends ffi.Struct {
   external GhosttyString name;
 
   /// True if the terminal already holds a session grant for this request
-  /// (kitty clipboard protocol passwords). The embedder should skip any
+  /// (kitty clipboard protocol passwords). You should skip any
   /// permission prompt and serve the read.
   ///
   /// Always false when mimes_len is zero: such a request is served
@@ -7509,8 +8312,8 @@ final class GhosttyClipboardRead extends ffi.Struct {
   @ffi.Bool()
   external bool granted;
 
-  /// True if the program supplied a session password, so the embedder may
-  /// offer to remember the user's decision through
+  /// True if the program supplied a session password, so you may
+  /// offer to remember the decision through
   /// GhosttyClipboardReadReply::remember. When false, remember is ignored.
   @ffi.Bool()
   external bool can_remember;
@@ -7524,7 +8327,11 @@ final class GhosttyClipboardRead extends ffi.Struct {
 
 /// The reply to a clipboard read request.
 ///
-/// This is a sized struct; set `size` to `sizeof(GhosttyClipboardReadReply)`.
+/// This is a sized struct. Initialize it with GHOSTTY_INIT_SIZED(), then set
+/// the fields you need. See @ref sized-structs. If `size` is not valid, the
+/// library ignores the rest of the reply and answers as if you had replied
+/// with GHOSTTY_CLIPBOARD_READ_RESULT_UNSUPPORTED.
+///
 /// All arrays and the strings they point to are borrowed only for the
 /// duration of the reply call and may be freed as soon as it returns.
 ///
@@ -7537,7 +8344,7 @@ final class GhosttyClipboardRead extends ffi.Struct {
 /// single text value (OSC 52) use the first entry with a text MIME type
 /// such as "text/plain".
 ///
-/// @ingroup terminal
+/// @ingroup effects
 final class GhosttyClipboardReadReply extends ffi.Struct {
   /// Size of this struct in bytes.
   @ffi.Size()
@@ -7597,7 +8404,7 @@ final class GhosttyClipboardReadReply extends ffi.Struct {
 /// @param read The request being answered
 /// @param reply The reply, borrowed only for the duration of this call
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyClipboardReadReplyFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyClipboardReadReplyFnFunction>>;
 typedef GhosttyClipboardReadReplyFnFunction =
@@ -7613,7 +8420,7 @@ typedef DartGhosttyClipboardReadReplyFnFunction =
 
 /// Result of a clipboard read reply.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 enum GhosttyClipboardReadResult {
   /// The clipboard was read; the reply carries its contents.
   GHOSTTY_CLIPBOARD_READ_RESULT_SUCCESS(0),
@@ -7621,7 +8428,7 @@ enum GhosttyClipboardReadResult {
   /// The clipboard read was denied by policy or the user.
   GHOSTTY_CLIPBOARD_READ_RESULT_DENIED(1),
 
-  /// The embedder cannot read this clipboard.
+  /// You cannot read this clipboard.
   GHOSTTY_CLIPBOARD_READ_RESULT_UNSUPPORTED(2),
 
   /// The clipboard is temporarily unavailable.
@@ -7649,9 +8456,9 @@ enum GhosttyClipboardReadResult {
 
 /// A synchronous request to write clipboard contents.
 ///
-/// This is a sized struct. The callback must only access fields present in the
-/// size reported by `size`. The request, contents array, MIME strings, and
-/// data strings are all borrowed and valid only for the callback duration.
+/// The request and everything it points to, including the contents array
+/// and its strings, are borrowed. They are only valid until the callback
+/// returns.
 ///
 /// All entries in `contents` are representations of the same logical value
 /// and must be committed atomically. A `contents_len` of zero requests that
@@ -7664,12 +8471,13 @@ enum GhosttyClipboardReadResult {
 /// `reply` more than once is safely ignored. Returning without replying
 /// denies the write.
 ///
-/// @ingroup terminal
+/// This struct has a frozen layout and will never gain fields. It is 64 bytes
+/// on 64-bit targets and 32 bytes on wasm32. If a later version of
+/// libghostty-vt has more to report, it will add a new option with a new
+/// struct, and this callback will keep receiving this struct unchanged.
+///
+/// @ingroup effects
 final class GhosttyClipboardWrite extends ffi.Struct {
-  /// Size of this struct in bytes.
-  @ffi.Size()
-  external int size;
-
   /// Clipboard destination.
   @ffi.UnsignedInt()
   external int locationAsInt;
@@ -7690,12 +8498,12 @@ final class GhosttyClipboardWrite extends ffi.Struct {
   external GhosttyString name;
 
   /// True if the terminal already holds a session grant for this request
-  /// The embedder should skip any permission prompt and perform the write.
+  /// You should skip any permission prompt and perform the write.
   @ffi.Bool()
   external bool granted;
 
-  /// True if the program supplied a session password, so the embedder may
-  /// offer to remember the user's decision through
+  /// True if the program supplied a session password, so you may
+  /// offer to remember the decision through
   /// GhosttyClipboardWriteReply::remember. When false, remember is ignored.
   @ffi.Bool()
   external bool can_remember;
@@ -7709,7 +8517,11 @@ final class GhosttyClipboardWrite extends ffi.Struct {
 
 /// The reply to a clipboard write request.
 ///
-/// This is a sized struct; set `size` to `sizeof(GhosttyClipboardWriteReply)`.
+/// This is a sized struct. Initialize it with GHOSTTY_INIT_SIZED(), then set
+/// the fields you need. See @ref sized-structs. If `size` is not valid, the
+/// library ignores the rest of the reply and answers as if you had replied
+/// with GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED.
+///
 /// The reply is borrowed only for the duration of the reply call and may be
 /// freed as soon as it returns.
 ///
@@ -7719,7 +8531,7 @@ final class GhosttyClipboardWrite extends ffi.Struct {
 /// discard the reply. `remember` is ignored on any result other than
 /// GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 final class GhosttyClipboardWriteReply extends ffi.Struct {
   /// Size of this struct in bytes.
   @ffi.Size()
@@ -7756,7 +8568,7 @@ final class GhosttyClipboardWriteReply extends ffi.Struct {
 /// @param write The request being answered
 /// @param reply The reply, borrowed only for the duration of this call
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyClipboardWriteReplyFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyClipboardWriteReplyFnFunction>>;
 typedef GhosttyClipboardWriteReplyFnFunction =
@@ -7772,7 +8584,7 @@ typedef DartGhosttyClipboardWriteReplyFnFunction =
 
 /// Result of a clipboard write reply.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 enum GhosttyClipboardWriteResult {
   /// The clipboard write completed successfully.
   GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS(0),
@@ -7810,6 +8622,44 @@ enum GhosttyClipboardWriteResult {
   };
 }
 
+/// A buffer you provide for the library to fill with Unicode codepoints.
+///
+/// Set ptr to an array of uint32_t and cap to the number of elements it
+/// holds. The library writes up to cap codepoints and sets len to the total
+/// number available. When len is greater than cap, the call returns
+/// GHOSTTY_OUT_OF_SPACE and ptr holds only the first cap codepoints.
+///
+/// To learn the count without copying anything, set ptr to NULL and cap to
+/// 0, then read len.
+///
+/// This struct has a frozen layout and will not gain fields in future
+/// versions.
+///
+/// @ingroup core_types
+final class GhosttyCodepointBuffer extends ffi.Struct {
+  /// Where codepoints are written. May be NULL when cap is 0.
+  external ffi.Pointer<ffi.Uint32> ptr;
+
+  /// Number of uint32_t elements ptr can hold.
+  @ffi.Size()
+  external int cap;
+
+  /// Set by the library to the total number of codepoints, whether or not
+  /// they all fit.
+  @ffi.Size()
+  external int len;
+
+  static ffi.Pointer<GhosttyCodepointBuffer> $allocate(
+    ffi.Allocator $allocator, {
+    required ffi.Pointer<ffi.Uint32> ptr,
+    required int cap,
+    required int len,
+  }) => $allocator<GhosttyCodepointBuffer>()
+    ..ref.ptr = ptr
+    ..ref.cap = cap
+    ..ref.len = len;
+}
+
 /// A borrowed list of Unicode scalar values.
 ///
 /// Values are encoded as uint32_t scalar values. The memory is not owned by this
@@ -7817,6 +8667,8 @@ enum GhosttyClipboardWriteResult {
 /// consumes or produces it.
 ///
 /// APIs may document special handling for NULL + len 0, such as “use defaults”.
+///
+/// @ingroup core_types
 final class GhosttyCodepoints extends ffi.Struct {
   /// Pointer to Unicode scalar values.
   external ffi.Pointer<ffi.Uint32> ptr;
@@ -7889,7 +8741,7 @@ final class GhosttyColorRgb extends ffi.Struct {
 
 /// Color scheme reported in response to a CSI ? 996 n query.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 enum GhosttyColorScheme {
   GHOSTTY_COLOR_SCHEME_LIGHT(0),
   GHOSTTY_COLOR_SCHEME_DARK(1),
@@ -7917,13 +8769,48 @@ final class GhosttyColorX11Entry extends ffi.Struct {
   external GhosttyColorRgb color;
 }
 
+/// The shape of the cursor.
+///
+/// Programs change the cursor's shape with the DECSCUSR escape sequence
+/// (CSI Ps SP q). Set the shape that DECSCUSR 0 restores with
+/// GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE. Read the shape to draw with
+/// GHOSTTY_RENDER_STATE_DATA_CURSOR_VISUAL_STYLE.
+///
+/// @ingroup terminal
+enum GhosttyCursorStyle {
+  /// Bar cursor (DECSCUSR 5, 6).
+  GHOSTTY_CURSOR_STYLE_BAR(0),
+
+  /// Block cursor (DECSCUSR 1, 2).
+  GHOSTTY_CURSOR_STYLE_BLOCK(1),
+
+  /// Underline cursor (DECSCUSR 3, 4).
+  GHOSTTY_CURSOR_STYLE_UNDERLINE(2),
+
+  /// Hollow block cursor.
+  GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW(3),
+  GHOSTTY_CURSOR_STYLE_MAX_VALUE(2147483647);
+
+  final int value;
+  const GhosttyCursorStyle(this.value);
+
+  static GhosttyCursorStyle fromValue(int value) => switch (value) {
+    0 => GHOSTTY_CURSOR_STYLE_BAR,
+    1 => GHOSTTY_CURSOR_STYLE_BLOCK,
+    2 => GHOSTTY_CURSOR_STYLE_UNDERLINE,
+    3 => GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW,
+    2147483647 => GHOSTTY_CURSOR_STYLE_MAX_VALUE,
+    _ => throw ArgumentError('Unknown value for GhosttyCursorStyle: $value'),
+  };
+}
+
 /// Device attributes response data for all three DA levels.
 ///
 /// Filled by the device_attributes callback in response to CSI c,
 /// CSI > c, or CSI = c queries. The terminal uses whichever sub-struct
 /// matches the request type.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 final class GhosttyDeviceAttributes extends ffi.Struct {
   external GhosttyDeviceAttributesPrimary primary;
 
@@ -7938,7 +8825,7 @@ final class GhosttyDeviceAttributes extends ffi.Struct {
 /// The conformance_level is the Pp parameter and features contains the Ps
 /// feature codes.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 final class GhosttyDeviceAttributesPrimary extends ffi.Struct {
   /// Conformance level (Pp parameter). E.g. 62 for VT220.
   @ffi.Uint16()
@@ -7958,7 +8845,7 @@ final class GhosttyDeviceAttributesPrimary extends ffi.Struct {
 /// Returned as part of GhosttyDeviceAttributes in response to a CSI > c query.
 /// Response format: CSI > Pp ; Pv ; Pc c
 ///
-/// @ingroup terminal
+/// @ingroup effects
 final class GhosttyDeviceAttributesSecondary extends ffi.Struct {
   /// Terminal type identifier (Pp). E.g. 1 for VT220.
   @ffi.Uint16()
@@ -7988,7 +8875,7 @@ final class GhosttyDeviceAttributesSecondary extends ffi.Struct {
 /// Returned as part of GhosttyDeviceAttributes in response to a CSI = c query.
 /// Response format: DCS ! | D...D ST (DECRPTUI).
 ///
-/// @ingroup terminal
+/// @ingroup effects
 final class GhosttyDeviceAttributesTertiary extends ffi.Struct {
   /// Unit ID encoded as 8 uppercase hex digits in the response.
   @ffi.Uint32()
@@ -8025,6 +8912,38 @@ enum GhosttyFocusEvent {
 /// @ingroup formatter
 typedef GhosttyFormatter = ffi.Pointer<GhosttyFormatterImpl>;
 
+/// Terminal state to add to VT output, as a bitmask of
+/// GHOSTTY_FORMATTER_EXTRA_* values.
+///
+/// VT output is meant to be written to another terminal to recreate the
+/// screen. Without extras, it reproduces the text and how each cell is
+/// styled. Each extra adds sequences that restore one more piece of terminal
+/// state, such as the cursor position or the colors in the palette. Extras
+/// are only written when the format is GHOSTTY_FORMATTER_FORMAT_VT. Plain
+/// text and HTML output ignore them.
+///
+/// Set extras with GHOSTTY_FORMATTER_OPT_EXTRAS. A new formatter uses
+/// GHOSTTY_FORMATTER_EXTRAS_DEFAULT. Use GHOSTTY_FORMATTER_EXTRAS_ALL to
+/// recreate the terminal as closely as possible.
+///
+/// The bits combine with `|`. To change one extra and keep the rest, read the
+/// current value first:
+///
+/// @code{.c}
+/// GhosttyFormatterExtras extras;
+/// ghostty_formatter_get(formatter, GHOSTTY_FORMATTER_OPT_EXTRAS, &extras);
+///
+/// // Also restore the cursor position, but not the palette.
+/// extras |= GHOSTTY_FORMATTER_EXTRA_CURSOR;
+/// extras &= ~GHOSTTY_FORMATTER_EXTRA_PALETTE;
+///
+/// ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EXTRAS, &extras);
+/// @endcode
+///
+/// @ingroup formatter
+typedef GhosttyFormatterExtras = ffi.Uint32;
+typedef DartGhosttyFormatterExtras = int;
+
 /// Terminal content output format.
 ///
 /// @ingroup formatter
@@ -8055,155 +8974,223 @@ enum GhosttyFormatterFormat {
 
 final class GhosttyFormatterImpl extends ffi.Opaque {}
 
-/// Extra screen state to include in styled output.
+/// Formatter options, set with ghostty_formatter_set() and read with
+/// ghostty_formatter_get().
+///
+/// A new formatter emits plain text with trailing whitespace trimmed. To
+/// change that, call ghostty_formatter_set() with a GhosttyFormatterOption
+/// and a pointer to the new value. Options stay set across format calls, and
+/// a change takes effect on the next one. ghostty_formatter_get() reads an
+/// option back.
+///
+/// | Option                            | Value type               | Default                            |
+/// | --------------------------------- | ------------------------ | ---------------------------------- |
+/// | `GHOSTTY_FORMATTER_OPT_EMIT`      | `GhosttyFormatterFormat` | `GHOSTTY_FORMATTER_FORMAT_PLAIN`   |
+/// | `GHOSTTY_FORMATTER_OPT_UNWRAP`    | `bool`                   | `false`                            |
+/// | `GHOSTTY_FORMATTER_OPT_TRIM`      | `bool`                   | `true`                             |
+/// | `GHOSTTY_FORMATTER_OPT_SELECTION` | `GhosttySelection`       | None (the whole screen)            |
+/// | `GHOSTTY_FORMATTER_OPT_EXTRAS`    | `GhosttyFormatterExtras` | `GHOSTTY_FORMATTER_EXTRAS_DEFAULT` |
+///
+/// Each option lists the type its value points to. To set an option, pass a
+/// pointer to a value of that type. To read one, pass a pointer to a
+/// variable of that type and the formatter writes the current value there.
 ///
 /// @ingroup formatter
-final class GhosttyFormatterScreenExtra extends ffi.Struct {
-  /// Size of this struct in bytes. Must be set to sizeof(GhosttyFormatterScreenExtra).
-  @ffi.Size()
-  external int size;
+enum GhosttyFormatterOption {
+  /// Not an option. Setting or reading it returns GHOSTTY_INVALID_VALUE.
+  GHOSTTY_FORMATTER_OPT_INVALID(0),
 
-  /// Emit cursor position using CUP (CSI H).
-  @ffi.Bool()
-  external bool cursor;
+  /// The output format: plain text, VT sequences, or HTML.
+  ///
+  /// Value type: GhosttyFormatterFormat. Default:
+  /// GHOSTTY_FORMATTER_FORMAT_PLAIN.
+  GHOSTTY_FORMATTER_OPT_EMIT(1),
 
-  /// Emit current SGR style state based on the cursor's active style_id.
-  @ffi.Bool()
-  external bool style;
+  /// Join lines that wrapped because they were too long for the screen.
+  ///
+  /// When false, each row of the screen is its own line in the output. When
+  /// true, a line the terminal wrapped onto several rows comes out as one
+  /// line, the way the program originally wrote it.
+  ///
+  /// Value type: bool. Default: false.
+  GHOSTTY_FORMATTER_OPT_UNWRAP(2),
 
-  /// Emit current hyperlink state using OSC 8 sequences.
-  @ffi.Bool()
-  external bool hyperlink;
+  /// Remove spaces from the end of each line that has other text.
+  ///
+  /// Blank lines at the end of the output are always removed. The one
+  /// exception is VT output with trimming turned off, which keeps them so
+  /// the output fills the same rows as the screen.
+  ///
+  /// Value type: bool. Default: true.
+  GHOSTTY_FORMATTER_OPT_TRIM(3),
 
-  /// Emit character protection mode using DECSCA.
-  @ffi.Bool()
-  external bool protection;
+  /// Format only the content inside a selection.
+  ///
+  /// The formatter keeps its own copy of the selection, so the
+  /// GhosttySelection you pass doesn't need to stay around. Like any
+  /// selection, the copy is only valid until the next call that changes the
+  /// terminal. After the terminal changes, set the selection again before
+  /// you format, or clear it.
+  ///
+  /// Set NULL to clear the selection and format the whole screen again. When
+  /// no selection is set, ghostty_formatter_get() returns GHOSTTY_NO_VALUE.
+  ///
+  /// To format the terminal's active selection, read it with
+  /// GHOSTTY_TERMINAL_DATA_SELECTION and set it here. For the same text
+  /// Ghostty copies to the clipboard, use plain output with
+  /// GHOSTTY_FORMATTER_OPT_UNWRAP and GHOSTTY_FORMATTER_OPT_TRIM both true.
+  ///
+  /// @code{.c}
+  /// // Format only the selected text.
+  /// ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &selection);
+  /// ghostty_formatter_format_alloc(formatter, NULL, &buf, &len);
+  ///
+  /// // Go back to formatting the whole screen.
+  /// ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, NULL);
+  /// @endcode
+  ///
+  /// Value type: GhosttySelection. Default: none, so the whole screen is
+  /// formatted.
+  GHOSTTY_FORMATTER_OPT_SELECTION(4),
 
-  /// Emit Kitty keyboard protocol state using CSI > u and CSI = sequences.
-  @ffi.Bool()
-  external bool kitty_keyboard;
+  /// Terminal state to add to VT output. See GhosttyFormatterExtras.
+  ///
+  /// Value type: GhosttyFormatterExtras. Default:
+  /// GHOSTTY_FORMATTER_EXTRAS_DEFAULT.
+  GHOSTTY_FORMATTER_OPT_EXTRAS(5),
+  GHOSTTY_FORMATTER_OPT_MAX_VALUE(2147483647);
 
-  /// Emit character set designations and invocations.
-  @ffi.Bool()
-  external bool charsets;
+  final int value;
+  const GhosttyFormatterOption(this.value);
 
-  static ffi.Pointer<GhosttyFormatterScreenExtra> $allocate(
-    ffi.Allocator $allocator, {
-    required int size,
-    required bool cursor,
-    required bool style,
-    required bool hyperlink,
-    required bool protection,
-    required bool kitty_keyboard,
-    required bool charsets,
-  }) => $allocator<GhosttyFormatterScreenExtra>()
-    ..ref.size = size
-    ..ref.cursor = cursor
-    ..ref.style = style
-    ..ref.hyperlink = hyperlink
-    ..ref.protection = protection
-    ..ref.kitty_keyboard = kitty_keyboard
-    ..ref.charsets = charsets;
+  static GhosttyFormatterOption fromValue(int value) => switch (value) {
+    0 => GHOSTTY_FORMATTER_OPT_INVALID,
+    1 => GHOSTTY_FORMATTER_OPT_EMIT,
+    2 => GHOSTTY_FORMATTER_OPT_UNWRAP,
+    3 => GHOSTTY_FORMATTER_OPT_TRIM,
+    4 => GHOSTTY_FORMATTER_OPT_SELECTION,
+    5 => GHOSTTY_FORMATTER_OPT_EXTRAS,
+    2147483647 => GHOSTTY_FORMATTER_OPT_MAX_VALUE,
+    _ => throw ArgumentError(
+      'Unknown value for GhosttyFormatterOption: $value',
+    ),
+  };
 }
 
-/// Extra terminal state to include in styled output.
+/// A reference to a single cell in the terminal grid.
 ///
-/// @ingroup formatter
-final class GhosttyFormatterTerminalExtra extends ffi.Struct {
-  /// Size of this struct in bytes. Must be set to sizeof(GhosttyFormatterTerminalExtra).
-  @ffi.Size()
-  external int size;
-
-  /// Emit the palette using OSC 4 sequences.
-  @ffi.Bool()
-  external bool palette;
-
-  /// Emit terminal modes that differ from their defaults using CSI h/l.
-  @ffi.Bool()
-  external bool modes;
-
-  /// Emit scrolling region state using DECSTBM and DECSLRM sequences.
-  @ffi.Bool()
-  external bool scrolling_region;
-
-  /// Emit tabstop positions by clearing all tabs and setting each one.
-  @ffi.Bool()
-  external bool tabstops;
-
-  /// Emit the present working directory using OSC 7.
-  @ffi.Bool()
-  external bool pwd;
-
-  /// Emit keyboard modes such as ModifyOtherKeys.
-  @ffi.Bool()
-  external bool keyboard;
-
-  /// Screen-level extras.
-  external GhosttyFormatterScreenExtra screen;
-}
-
-/// Options for creating a terminal formatter.
+/// You don't fill in a grid reference yourself. Get one from the library,
+/// usually with ghostty_terminal_grid_ref(), and then pass it to the
+/// ghostty_grid_ref_* functions to read the cell, its row, its style, and
+/// more.
 ///
-/// @ingroup formatter
-final class GhosttyFormatterTerminalOptions extends ffi.Struct {
-  /// Size of this struct in bytes. Must be set to sizeof(GhosttyFormatterTerminalOptions).
-  @ffi.Size()
-  external int size;
-
-  /// Output format to emit.
-  @ffi.UnsignedInt()
-  external int emitAsInt;
-
-  GhosttyFormatterFormat get emit =>
-      GhosttyFormatterFormat.fromValue(emitAsInt);
-  set emit(GhosttyFormatterFormat value) => emitAsInt = value.value;
-
-  /// Whether to unwrap soft-wrapped lines.
-  @ffi.Bool()
-  external bool unwrap;
-
-  /// Whether to trim trailing whitespace on non-blank lines. Trailing blank
-  /// lines are always trimmed, except in VT output without trimming, where
-  /// they are kept as part of the layout.
-  @ffi.Bool()
-  external bool trim;
-
-  /// Extra terminal state to include in styled output.
-  external GhosttyFormatterTerminalExtra extra;
-
-  /// Optional selection to restrict output to a range.
-  /// If NULL, the entire screen is formatted.
-  external ffi.Pointer<GhosttySelection> selection;
-}
-
-/// A resolved reference to a terminal cell position.
+/// A grid reference is an untracked snapshot. It is only valid until the
+/// next call that changes the terminal, such as ghostty_terminal_vt_write()
+/// or ghostty_terminal_resize(). To keep pointing at the same cell across
+/// changes, use a tracked reference instead (see GhosttyTrackedGridRef).
 ///
-/// This is a sized struct. Use GHOSTTY_INIT_SIZED() to initialize it.
+/// We can't detect a stale reference, so nothing returns an error for one. A
+/// reference holds a raw pointer into the terminal's page list. If that page is
+/// still there, you read whatever is at that position now, which may be a
+/// different cell. If the page was freed, you read freed memory, and that's
+/// undefined behavior. Don't use a reference after the terminal changes.
+///
+/// Start with a zero-initialized value. A zeroed reference doesn't point at
+/// any cell, and the ghostty_grid_ref_* functions return
+/// GHOSTTY_INVALID_VALUE for it.
+///
+/// @code{.c}
+/// GhosttyGridRef ref = {0};
+/// GhosttyPoint point = {
+/// .tag = GHOSTTY_POINT_TAG_ACTIVE,
+/// .value = { .coordinate = { .x = 4, .y = 0 } },
+/// };
+///
+/// if (ghostty_terminal_grid_ref(terminal, point, &ref) == GHOSTTY_SUCCESS) {
+/// GhosttyCell cell;
+/// ghostty_grid_ref_cell(&ref, &cell);
+/// }
+/// @endcode
+///
+/// The fields describe where the cell lives in the terminal's internal
+/// storage. Treat them as read-only. In particular, `x` and `y` are not
+/// screen coordinates. To get the cell's position on the screen, call
+/// ghostty_terminal_point_from_grid_ref().
+///
+/// The layout of this struct is frozen. It is 16 bytes on 64-bit targets
+/// and 8 bytes on 32-bit targets such as wasm32. If it ever needs to hold
+/// more, that will be a new type.
 ///
 /// @ingroup grid_ref
 final class GhosttyGridRef extends ffi.Struct {
-  @ffi.Size()
-  external int size;
-
+  /// The internal storage page that holds the cell.
   external ffi.Pointer<ffi.Void> node;
 
+  /// The cell's column within its page.
   @ffi.Uint16()
   external int x;
 
+  /// The cell's row within its page.
   @ffi.Uint16()
   external int y;
 
   static ffi.Pointer<GhosttyGridRef> $allocate(
     ffi.Allocator $allocator, {
-    required int size,
     required ffi.Pointer<ffi.Void> node,
     required int x,
     required int y,
   }) => $allocator<GhosttyGridRef>()
-    ..ref.size = size
     ..ref.node = node
     ..ref.x = x
     ..ref.y = y;
+}
+
+/// Where an image is drawn relative to the terminal's text.
+///
+/// Draw each frame from the bottom up, in this order:
+///
+/// 1. Images in GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND.
+/// 2. Cell background colors.
+/// 3. Images in GHOSTTY_IMAGE_LAYER_BELOW_TEXT.
+/// 4. Text.
+/// 5. Images in GHOSTTY_IMAGE_LAYER_ABOVE_TEXT.
+///
+/// Within a layer, draw images in order of their z-index, lowest first.
+///
+/// A Kitty graphics placement's layer comes from its z-index. Each value
+/// below lists its z-index range. For example, a placement with z-index -1
+/// is in GHOSTTY_IMAGE_LAYER_BELOW_TEXT.
+///
+/// The render state reports each image's layer with
+/// GHOSTTY_RENDER_STATE_IMAGE_DATA_LAYER. To visit only some layers with
+/// the Kitty graphics placement iterator, build a mask from the
+/// GHOSTTY_IMAGE_LAYER_MASK_* macros and set it with
+/// GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPT_LAYER.
+///
+/// @ingroup render
+enum GhosttyImageLayer {
+  /// Below the cell background colors. Kitty z-index below INT32_MIN / 2
+  /// (-1,073,741,824).
+  GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND(0),
+
+  /// Above the cell background colors and below the text. Kitty z-index
+  /// from INT32_MIN / 2 up to -1.
+  GHOSTTY_IMAGE_LAYER_BELOW_TEXT(1),
+
+  /// Above the text. Kitty z-index 0 and above.
+  GHOSTTY_IMAGE_LAYER_ABOVE_TEXT(2),
+  GHOSTTY_IMAGE_LAYER_MAX_VALUE(2147483647);
+
+  final int value;
+  const GhosttyImageLayer(this.value);
+
+  static GhosttyImageLayer fromValue(int value) => switch (value) {
+    0 => GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND,
+    1 => GHOSTTY_IMAGE_LAYER_BELOW_TEXT,
+    2 => GHOSTTY_IMAGE_LAYER_ABOVE_TEXT,
+    2147483647 => GHOSTTY_IMAGE_LAYER_MAX_VALUE,
+    _ => throw ArgumentError('Unknown value for GhosttyImageLayer: $value'),
+  };
 }
 
 /// The image protocols that a terminal supports.
@@ -8664,51 +9651,63 @@ final class GhosttyKeyEncoderImpl extends ffi.Opaque {}
 
 /// Key encoder option identifiers.
 ///
-/// These values are used with ghostty_key_encoder_setopt() to configure
+/// These values are used with ghostty_key_encoder_set() to configure
 /// the behavior of the key encoder.
 ///
 /// @ingroup key
 enum GhosttyKeyEncoderOption {
-  /// Terminal DEC mode 1: cursor key application mode (value: bool)
-  GHOSTTY_KEY_ENCODER_OPT_CURSOR_KEY_APPLICATION(0),
+  /// Not a real option. ghostty_key_encoder_set() returns
+  /// GHOSTTY_INVALID_VALUE for it. Its value is 0, so a zeroed or
+  /// uninitialized variable is never mistaken for a real option.
+  GHOSTTY_KEY_ENCODER_OPT_INVALID(0),
 
-  /// Terminal DEC mode 66: keypad key application mode (value: bool)
-  GHOSTTY_KEY_ENCODER_OPT_KEYPAD_KEY_APPLICATION(1),
+  /// Terminal DEC mode 1: cursor key application mode (value: bool,
+  /// default: false)
+  GHOSTTY_KEY_ENCODER_OPT_CURSOR_KEY_APPLICATION(1),
 
-  /// Terminal DEC mode 1035: ignore keypad with numlock (value: bool)
-  GHOSTTY_KEY_ENCODER_OPT_IGNORE_KEYPAD_WITH_NUMLOCK(2),
+  /// Terminal DEC mode 66: keypad key application mode (value: bool,
+  /// default: false)
+  GHOSTTY_KEY_ENCODER_OPT_KEYPAD_KEY_APPLICATION(2),
 
-  /// Terminal DEC mode 1036: alt sends escape prefix (value: bool)
-  GHOSTTY_KEY_ENCODER_OPT_ALT_ESC_PREFIX(3),
+  /// Terminal DEC mode 1035: ignore keypad with numlock (value: bool,
+  /// default: false)
+  GHOSTTY_KEY_ENCODER_OPT_IGNORE_KEYPAD_WITH_NUMLOCK(3),
 
-  /// xterm modifyOtherKeys mode 2 (value: bool)
-  GHOSTTY_KEY_ENCODER_OPT_MODIFY_OTHER_KEYS_STATE_2(4),
+  /// Terminal DEC mode 1036: alt sends escape prefix (value: bool,
+  /// default: false)
+  GHOSTTY_KEY_ENCODER_OPT_ALT_ESC_PREFIX(4),
 
-  /// Kitty keyboard protocol flags (value: GhosttyKittyKeyFlags bitmask)
-  GHOSTTY_KEY_ENCODER_OPT_KITTY_FLAGS(5),
+  /// xterm modifyOtherKeys mode 2 (value: bool, default: false)
+  GHOSTTY_KEY_ENCODER_OPT_MODIFY_OTHER_KEYS_STATE_2(5),
 
-  /// macOS option-as-alt setting (value: GhosttyOptionAsAlt)
-  GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT(6),
+  /// Kitty keyboard protocol flags (value: GhosttyKittyKeyFlags bitmask,
+  /// default: GHOSTTY_KITTY_KEY_DISABLED)
+  GHOSTTY_KEY_ENCODER_OPT_KITTY_FLAGS(6),
+
+  /// macOS option-as-alt setting (value: GhosttyOptionAsAlt,
+  /// default: GHOSTTY_OPTION_AS_ALT_FALSE)
+  GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT(7),
 
   /// Backarrow key mode (value: bool)
   /// See https://vt100.net/dec/ek-vt3xx-tp-002.pdf page 170
   /// If `false` (the default), `backspace` emits 0x7f
   /// If `true`, `backspace` emits 0x08
-  GHOSTTY_KEY_ENCODER_OPT_BACKARROW_KEY_MODE(7),
+  GHOSTTY_KEY_ENCODER_OPT_BACKARROW_KEY_MODE(8),
   GHOSTTY_KEY_ENCODER_OPT_MAX_VALUE(2147483647);
 
   final int value;
   const GhosttyKeyEncoderOption(this.value);
 
   static GhosttyKeyEncoderOption fromValue(int value) => switch (value) {
-    0 => GHOSTTY_KEY_ENCODER_OPT_CURSOR_KEY_APPLICATION,
-    1 => GHOSTTY_KEY_ENCODER_OPT_KEYPAD_KEY_APPLICATION,
-    2 => GHOSTTY_KEY_ENCODER_OPT_IGNORE_KEYPAD_WITH_NUMLOCK,
-    3 => GHOSTTY_KEY_ENCODER_OPT_ALT_ESC_PREFIX,
-    4 => GHOSTTY_KEY_ENCODER_OPT_MODIFY_OTHER_KEYS_STATE_2,
-    5 => GHOSTTY_KEY_ENCODER_OPT_KITTY_FLAGS,
-    6 => GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT,
-    7 => GHOSTTY_KEY_ENCODER_OPT_BACKARROW_KEY_MODE,
+    0 => GHOSTTY_KEY_ENCODER_OPT_INVALID,
+    1 => GHOSTTY_KEY_ENCODER_OPT_CURSOR_KEY_APPLICATION,
+    2 => GHOSTTY_KEY_ENCODER_OPT_KEYPAD_KEY_APPLICATION,
+    3 => GHOSTTY_KEY_ENCODER_OPT_IGNORE_KEYPAD_WITH_NUMLOCK,
+    4 => GHOSTTY_KEY_ENCODER_OPT_ALT_ESC_PREFIX,
+    5 => GHOSTTY_KEY_ENCODER_OPT_MODIFY_OTHER_KEYS_STATE_2,
+    6 => GHOSTTY_KEY_ENCODER_OPT_KITTY_FLAGS,
+    7 => GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT,
+    8 => GHOSTTY_KEY_ENCODER_OPT_BACKARROW_KEY_MODE,
     2147483647 => GHOSTTY_KEY_ENCODER_OPT_MAX_VALUE,
     _ => throw ArgumentError(
       'Unknown value for GhosttyKeyEncoderOption: $value',
@@ -8759,8 +9758,8 @@ enum GhosttyKittyGraphicsData {
   /// moved on screen, because scrolling and resizing move them without
   /// changing the storage. So this value can't tell you when to read the
   /// render state's image list again. For that, use
-  /// GHOSTTY_RENDER_STATE_DATA_IMAGE_PLACEMENTS_GENERATION. See "Knowing
-  /// What Changed" in the @ref kitty_graphics documentation.
+  /// GHOSTTY_RENDER_STATE_DATA_IMAGE_PLACEMENTS_GENERATION. See
+  /// @ref guide-images-changes.
   ///
   /// A value is never reused, not even by another screen, after a reset,
   /// or by another terminal. You can use it as a cache key on its own.
@@ -8797,67 +9796,85 @@ typedef GhosttyKittyGraphicsImage = ffi.Pointer<GhosttyKittyGraphicsImageImpl>;
 /// @ingroup kitty_graphics
 enum GhosttyKittyGraphicsImageData {
   /// Invalid / sentinel value.
-  GHOSTTY_KITTY_IMAGE_DATA_INVALID(0),
+  GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_INVALID(0),
 
   /// The image ID.
   ///
   /// Output type: uint32_t *
-  GHOSTTY_KITTY_IMAGE_DATA_ID(1),
+  GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_ID(1),
 
   /// The image number.
   ///
   /// Output type: uint32_t *
-  GHOSTTY_KITTY_IMAGE_DATA_NUMBER(2),
+  GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_NUMBER(2),
 
   /// Image width in pixels.
   ///
   /// Output type: uint32_t *
-  GHOSTTY_KITTY_IMAGE_DATA_WIDTH(3),
+  GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_WIDTH(3),
 
   /// Image height in pixels.
   ///
   /// Output type: uint32_t *
-  GHOSTTY_KITTY_IMAGE_DATA_HEIGHT(4),
+  GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_HEIGHT(4),
 
   /// Pixel format of the image. Never GHOSTTY_KITTY_IMAGE_FORMAT_PNG;
   /// PNG payloads are decoded to RGBA before storage.
   ///
   /// Output type: GhosttyKittyImageFormat *
-  GHOSTTY_KITTY_IMAGE_DATA_FORMAT(5),
+  GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_FORMAT(5),
 
   /// Compression of the image. Always
   /// GHOSTTY_KITTY_IMAGE_COMPRESSION_NONE; compressed payloads are
   /// inflated before storage.
   ///
   /// Output type: GhosttyKittyImageCompression *
-  GHOSTTY_KITTY_IMAGE_DATA_COMPRESSION(6),
+  GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_COMPRESSION(6),
 
-  /// Borrowed pointer to the raw pixel data. Valid as long as the
-  /// underlying terminal is not mutated. Returns GHOSTTY_NO_VALUE when
-  /// the image metadata is resident but its pixel payload is pending.
+  /// The image's pixel data. The string points into memory owned by the
+  /// terminal and stays valid until the terminal is next modified. Its
+  /// length is always width * height * bytes per pixel for the reported
+  /// format.
+  ///
+  /// Returns GHOSTTY_NO_VALUE if the image's pixels have not arrived yet.
+  /// The expected size is still available through
+  /// GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_EXPECTED_LEN.
   ///
   /// The data is always fully decoded, uncompressed pixels in the
-  /// format reported by GHOSTTY_KITTY_IMAGE_DATA_FORMAT: zlib payloads
+  /// format reported by GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_FORMAT: zlib payloads
   /// are inflated and PNG payloads are decoded to RGBA at transmission
   /// time, before the image is stored. Consumers can upload this
   /// directly to the GPU without any decode step.
   ///
   /// For an animated image (Kitty graphics animation, actions a=f/a=a)
   /// this is the pixel data of the current animation frame. The
-  /// image's GHOSTTY_KITTY_IMAGE_DATA_GENERATION changes whenever the
+  /// image's GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_GENERATION changes whenever the
   /// current frame changes, so generation-keyed caches remain
   /// coherent.
   ///
-  /// Output type: const uint8_t **
-  GHOSTTY_KITTY_IMAGE_DATA_DATA_PTR(7),
+  /// @code{.c}
+  /// GhosttyString pixels;
+  /// if (ghostty_kitty_graphics_image_get(
+  /// image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS, &pixels) ==
+  /// GHOSTTY_SUCCESS) {
+  /// upload_texture(pixels.ptr, pixels.len);
+  /// }
+  /// @endcode
+  ///
+  /// Output type: GhosttyString *
+  GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS(7),
 
-  /// Length of the raw pixel data in bytes. Always equal to
-  /// width * height * bytes-per-pixel for the reported format. For a
-  /// pending image, this is the expected length reserved against the
-  /// storage limit even though DATA_PTR is not available yet.
+  /// The size of the image's pixel data in bytes, which is
+  /// width * height * bytes per pixel for the reported format.
+  ///
+  /// This is available even before the pixels arrive, when
+  /// GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS still returns
+  /// GHOSTTY_NO_VALUE. In that case the image already counts this many
+  /// bytes against the storage limit. Once the pixels arrive, this equals
+  /// the length of GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS.
   ///
   /// Output type: size_t *
-  GHOSTTY_KITTY_IMAGE_DATA_DATA_LEN(8),
+  GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_EXPECTED_LEN(8),
 
   /// A value that changes whenever this image's pixels may have changed:
   /// when a program sends the image or replaces it, and when an animation
@@ -8875,29 +9892,29 @@ enum GhosttyKittyGraphicsImageData {
   ///
   /// One case doesn't change this value. When a program finishes sending
   /// an image whose pixels were still on the way, the image keeps its
-  /// value, and GHOSTTY_KITTY_IMAGE_DATA_DATA_PTR starts returning the
+  /// value, and GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS starts returning the
   /// pixels. GHOSTTY_KITTY_GRAPHICS_DATA_GENERATION changes when that
-  /// happens, so read DATA_PTR again then.
+  /// happens, so read PIXELS again then.
   ///
   /// Output type: uint64_t *
-  GHOSTTY_KITTY_IMAGE_DATA_GENERATION(9),
-  GHOSTTY_KITTY_IMAGE_DATA_MAX_VALUE(2147483647);
+  GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_GENERATION(9),
+  GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_MAX_VALUE(2147483647);
 
   final int value;
   const GhosttyKittyGraphicsImageData(this.value);
 
   static GhosttyKittyGraphicsImageData fromValue(int value) => switch (value) {
-    0 => GHOSTTY_KITTY_IMAGE_DATA_INVALID,
-    1 => GHOSTTY_KITTY_IMAGE_DATA_ID,
-    2 => GHOSTTY_KITTY_IMAGE_DATA_NUMBER,
-    3 => GHOSTTY_KITTY_IMAGE_DATA_WIDTH,
-    4 => GHOSTTY_KITTY_IMAGE_DATA_HEIGHT,
-    5 => GHOSTTY_KITTY_IMAGE_DATA_FORMAT,
-    6 => GHOSTTY_KITTY_IMAGE_DATA_COMPRESSION,
-    7 => GHOSTTY_KITTY_IMAGE_DATA_DATA_PTR,
-    8 => GHOSTTY_KITTY_IMAGE_DATA_DATA_LEN,
-    9 => GHOSTTY_KITTY_IMAGE_DATA_GENERATION,
-    2147483647 => GHOSTTY_KITTY_IMAGE_DATA_MAX_VALUE,
+    0 => GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_INVALID,
+    1 => GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_ID,
+    2 => GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_NUMBER,
+    3 => GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_WIDTH,
+    4 => GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_HEIGHT,
+    5 => GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_FORMAT,
+    6 => GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_COMPRESSION,
+    7 => GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS,
+    8 => GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_EXPECTED_LEN,
+    9 => GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_GENERATION,
+    2147483647 => GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_MAX_VALUE,
     _ => throw ArgumentError(
       'Unknown value for GhosttyKittyGraphicsImageData: $value',
     ),
@@ -8931,8 +9948,7 @@ enum GhosttyKittyGraphicsPlacementData {
   /// A virtual placement appears wherever its placeholder cells are, so
   /// the storage has no position for it. The render state's image list
   /// positions it from its cells like any other placement, so a renderer
-  /// doesn't need to check this. See "Unicode Placeholders" in the
-  /// @ref kitty_graphics documentation.
+  /// doesn't need to check this. See @ref guide-images-placeholders.
   ///
   /// Output type: bool *
   GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_IS_VIRTUAL(3),
@@ -9020,11 +10036,40 @@ final class GhosttyKittyGraphicsPlacementIteratorImpl extends ffi.Opaque {}
 ///
 /// @ingroup kitty_graphics
 enum GhosttyKittyGraphicsPlacementIteratorOption {
-  /// Only return placements in one layer. See GhosttyKittyPlacementLayer.
+  /// Not a real option. ghostty_kitty_graphics_placement_iterator_set()
+  /// returns GHOSTTY_INVALID_VALUE for it. Its value is 0, so a zeroed or
+  /// uninitialized variable is never mistaken for a real option.
+  GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPT_INVALID(0),
+
+  /// Only visit placements in the chosen layers.
   ///
-  /// Input type: GhosttyKittyPlacementLayer *
-  GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPTION_LAYER(0),
-  GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPTION_MAX_VALUE(2147483647);
+  /// The value is a mask with one bit for each GhosttyImageLayer. Combine
+  /// the GHOSTTY_IMAGE_LAYER_MASK_* macros with `|` to choose layers. For
+  /// example, this visits every placement except the ones drawn below the
+  /// cell backgrounds:
+  ///
+  /// @code{.c}
+  /// uint32_t mask = GHOSTTY_IMAGE_LAYER_MASK_BELOW_TEXT |
+  /// GHOSTTY_IMAGE_LAYER_MASK_ABOVE_TEXT;
+  /// ghostty_kitty_graphics_placement_iterator_set(
+  /// iterator, GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPT_LAYER, &mask);
+  /// @endcode
+  ///
+  /// A mask of 0 or a NULL value turns the filter off, and the iterator
+  /// visits every placement. This is the default. A mask with a bit that
+  /// matches no layer returns GHOSTTY_INVALID_VALUE and keeps the current
+  /// filter.
+  ///
+  /// Each placement's layer comes from its z-index, using the ranges listed
+  /// in GhosttyImageLayer. This filter only applies to the storage
+  /// iterator. To draw images, use the layer the render state reports for
+  /// each entry (GHOSTTY_RENDER_STATE_IMAGE_DATA_LAYER). The render state
+  /// uses the same ranges and also includes virtual placements, which are
+  /// always drawn below the text.
+  ///
+  /// Input type: const uint32_t *
+  GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPT_LAYER(1),
+  GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPT_MAX_VALUE(2147483647);
 
   final int value;
   const GhosttyKittyGraphicsPlacementIteratorOption(this.value);
@@ -9032,8 +10077,9 @@ enum GhosttyKittyGraphicsPlacementIteratorOption {
   static GhosttyKittyGraphicsPlacementIteratorOption fromValue(
     int value,
   ) => switch (value) {
-    0 => GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPTION_LAYER,
-    2147483647 => GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPTION_MAX_VALUE,
+    0 => GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPT_INVALID,
+    1 => GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPT_LAYER,
+    2147483647 => GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPT_MAX_VALUE,
     _ => throw ArgumentError(
       'Unknown value for GhosttyKittyGraphicsPlacementIteratorOption: $value',
     ),
@@ -9052,11 +10098,10 @@ enum GhosttyKittyGraphicsPlacementIteratorOption {
 ///
 /// This is for inspecting the storage. To draw, use the render state's
 /// image list, which gives the same values for every image on screen.
-/// See "Drawing Images" in the @ref kitty_graphics documentation.
+/// See @ref guide-images-drawing.
 ///
-/// Later versions may add fields to the end of this struct. Set `size`
-/// with GHOSTTY_INIT_SIZED before each call, so the library knows which
-/// fields you have:
+/// This is a sized struct. Initialize it with GHOSTTY_INIT_SIZED() before
+/// each call. See @ref sized-structs.
 ///
 /// @code{.c}
 /// GhosttyKittyGraphicsPlacementRenderInfo info =
@@ -9218,47 +10263,6 @@ enum GhosttyKittyImageFormat {
 /// @ingroup key
 typedef GhosttyKittyKeyFlags = ffi.Uint8;
 typedef DartGhosttyKittyKeyFlags = int;
-
-/// A layer to limit the storage placement iterator to, set with
-/// GHOSTTY_KITTY_GRAPHICS_PLACEMENT_ITERATOR_OPTION_LAYER.
-///
-/// The Kitty graphics protocol picks a placement's layer from its
-/// z-index, as each value below describes. This filter is only for the
-/// storage iterator. To draw, use the layer the render state gives each
-/// entry (GHOSTTY_RENDER_STATE_IMAGE_DATA_LAYER). It follows the same
-/// rules, and it also covers virtual placements, which are always drawn
-/// below the text.
-///
-/// @ingroup kitty_graphics
-enum GhosttyKittyPlacementLayer {
-  /// Every placement. This is the default.
-  GHOSTTY_KITTY_PLACEMENT_LAYER_ALL(0),
-
-  /// Placements drawn below the cell backgrounds: z < INT32_MIN / 2.
-  GHOSTTY_KITTY_PLACEMENT_LAYER_BELOW_BG(1),
-
-  /// Placements drawn above the cell backgrounds and below the text:
-  /// INT32_MIN / 2 <= z < 0.
-  GHOSTTY_KITTY_PLACEMENT_LAYER_BELOW_TEXT(2),
-
-  /// Placements drawn above the text: z >= 0.
-  GHOSTTY_KITTY_PLACEMENT_LAYER_ABOVE_TEXT(3),
-  GHOSTTY_KITTY_PLACEMENT_LAYER_MAX_VALUE(2147483647);
-
-  final int value;
-  const GhosttyKittyPlacementLayer(this.value);
-
-  static GhosttyKittyPlacementLayer fromValue(int value) => switch (value) {
-    0 => GHOSTTY_KITTY_PLACEMENT_LAYER_ALL,
-    1 => GHOSTTY_KITTY_PLACEMENT_LAYER_BELOW_BG,
-    2 => GHOSTTY_KITTY_PLACEMENT_LAYER_BELOW_TEXT,
-    3 => GHOSTTY_KITTY_PLACEMENT_LAYER_ABOVE_TEXT,
-    2147483647 => GHOSTTY_KITTY_PLACEMENT_LAYER_MAX_VALUE,
-    _ => throw ArgumentError(
-      'Unknown value for GhosttyKittyPlacementLayer: $value',
-    ),
-  };
-}
 
 /// A MIME-typed content source callback and its opaque context.
 ///
@@ -9457,36 +10461,79 @@ final class GhosttyMouseEncoderImpl extends ffi.Opaque {}
 
 /// Mouse encoder option identifiers.
 ///
-/// These values are used with ghostty_mouse_encoder_setopt() to configure
+/// These values are used with ghostty_mouse_encoder_set() to configure
 /// the behavior of the mouse encoder.
 ///
 /// @ingroup mouse
 enum GhosttyMouseEncoderOption {
-  /// Mouse tracking mode (value: GhosttyMouseTrackingMode).
-  GHOSTTY_MOUSE_ENCODER_OPT_EVENT(0),
+  /// Not a real option. ghostty_mouse_encoder_set() returns
+  /// GHOSTTY_INVALID_VALUE for it. Its value is 0, so a zeroed or
+  /// uninitialized variable is never mistaken for a real option.
+  GHOSTTY_MOUSE_ENCODER_OPT_INVALID(0),
 
-  /// Mouse output format (value: GhosttyMouseFormat).
-  GHOSTTY_MOUSE_ENCODER_OPT_FORMAT(1),
+  /// Mouse tracking mode (value: GhosttyMouseTrackingMode,
+  /// default: GHOSTTY_MOUSE_TRACKING_NONE). Changing it forgets the cell
+  /// remembered by GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL.
+  GHOSTTY_MOUSE_ENCODER_OPT_EVENT(1),
 
-  /// Renderer size context (value: GhosttyMouseEncoderSize).
-  GHOSTTY_MOUSE_ENCODER_OPT_SIZE(2),
+  /// Mouse output format (value: GhosttyMouseFormat,
+  /// default: GHOSTTY_MOUSE_FORMAT_X10). Changing it forgets the cell
+  /// remembered by GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL.
+  GHOSTTY_MOUSE_ENCODER_OPT_FORMAT(2),
 
-  /// Whether any mouse button is currently pressed (value: bool).
-  GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED(3),
+  /// Renderer size context (value: GhosttyMouseEncoderSize, default: a
+  /// 1x1 pixel screen with 1x1 pixel cells and no padding). Changing it
+  /// forgets the cell remembered by
+  /// GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL. Setting the size it
+  /// already has does nothing, so it's fine to set it before every event.
+  GHOSTTY_MOUSE_ENCODER_OPT_SIZE(3),
 
-  /// Whether to enable motion deduplication by last cell (value: bool).
-  GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL(4),
+  /// Whether any mouse button is currently pressed (value: bool,
+  /// default: false).
+  GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED(4),
+
+  /// Whether to skip motion events that stay in the same cell (value: bool,
+  /// default: false).
+  ///
+  /// When this is on, the encoder remembers the cell of the last event it
+  /// wrote, and writes nothing for a motion event in that same cell. Motion
+  /// is reported only when the pointer moves to a different cell. This is
+  /// what xterm and Ghostty do, and it's what most programs expect. Turn it
+  /// on unless you have a reason not to.
+  ///
+  /// The SGR-Pixels format reports positions in pixels rather than cells,
+  /// so this option has no effect on it. Every motion event is written.
+  ///
+  /// The encoder forgets the remembered cell when the tracking mode, the
+  /// format or the size changes, so the first motion after a change is
+  /// always written. Setting an option to the value it already has doesn't
+  /// count as a change. Turning this option off, or calling
+  /// ghostty_mouse_encoder_reset(), forgets it too.
+  ///
+  /// That means you can sync the encoder before every event safely:
+  ///
+  /// @code{.c}
+  /// ghostty_mouse_encoder_set(encoder,
+  /// GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL, &(bool){true});
+  ///
+  /// // For each mouse event:
+  /// ghostty_mouse_encoder_set_from_terminal(encoder, terminal);
+  /// ghostty_mouse_encoder_set(encoder, GHOSTTY_MOUSE_ENCODER_OPT_SIZE, &size);
+  /// ghostty_mouse_encoder_encode(encoder, event, buf, sizeof(buf), &written);
+  /// @endcode
+  GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL(5),
   GHOSTTY_MOUSE_ENCODER_OPT_MAX_VALUE(2147483647);
 
   final int value;
   const GhosttyMouseEncoderOption(this.value);
 
   static GhosttyMouseEncoderOption fromValue(int value) => switch (value) {
-    0 => GHOSTTY_MOUSE_ENCODER_OPT_EVENT,
-    1 => GHOSTTY_MOUSE_ENCODER_OPT_FORMAT,
-    2 => GHOSTTY_MOUSE_ENCODER_OPT_SIZE,
-    3 => GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED,
-    4 => GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL,
+    0 => GHOSTTY_MOUSE_ENCODER_OPT_INVALID,
+    1 => GHOSTTY_MOUSE_ENCODER_OPT_EVENT,
+    2 => GHOSTTY_MOUSE_ENCODER_OPT_FORMAT,
+    3 => GHOSTTY_MOUSE_ENCODER_OPT_SIZE,
+    4 => GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED,
+    5 => GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL,
     2147483647 => GHOSTTY_MOUSE_ENCODER_OPT_MAX_VALUE,
     _ => throw ArgumentError(
       'Unknown value for GhosttyMouseEncoderOption: $value',
@@ -9498,6 +10545,9 @@ enum GhosttyMouseEncoderOption {
 ///
 /// This describes the rendered terminal geometry used to convert
 /// surface-space positions into encoded coordinates.
+///
+/// This is a sized struct. Initialize it with GHOSTTY_INIT_SIZED(), then set
+/// the fields you need. See @ref sized-structs.
 ///
 /// @ingroup mouse
 final class GhosttyMouseEncoderSize extends ffi.Struct {
@@ -9812,7 +10862,8 @@ enum GhosttyOscCommandData {
   ///
   /// Valid for: GHOSTTY_OSC_COMMAND_CHANGE_WINDOW_TITLE
   ///
-  /// Output type: const char ** (pointer to null-terminated string)
+  /// Output type: GhosttyString *. The bytes are not null-terminated, so
+  /// use the string's length.
   ///
   /// Lifetime: Valid until the next call to any ghostty_osc_* function with
   /// the same parser instance. Memory is owned by the parser.
@@ -9956,8 +11007,18 @@ enum GhosttyOscCommandType {
 ///
 /// @ingroup osc
 enum GhosttyOscOption {
+  /// Not a real option. ghostty_osc_set() returns GHOSTTY_INVALID_VALUE for
+  /// it. Its value is 0, so a zeroed or uninitialized variable is never
+  /// mistaken for a real option.
+  GHOSTTY_OSC_OPT_INVALID(0),
+
   /// The most bytes to keep from each OSC sequence whose number the parser
   /// does not implement.
+  ///
+  /// Every OSC sequence starts with a number that says what it is, such as 2
+  /// for the window title or 8 for a hyperlink. Set this to implement a
+  /// sequence yourself, and read its raw bytes with
+  /// GHOSTTY_OSC_DATA_UNKNOWN_CONTENT.
   ///
   /// Zero, the default, discards these sequences and they produce
   /// GHOSTTY_OSC_COMMAND_INVALID. Any other value makes them produce
@@ -9972,15 +11033,47 @@ enum GhosttyOscOption {
   /// allocate memory. Larger limits allocate memory from the parser's
   /// allocator for each unknown sequence.
   ///
+  /// Only numbers the parser does not implement are reported this way. A
+  /// sequence with a number the parser does implement stays
+  /// GHOSTTY_OSC_COMMAND_INVALID when its contents are malformed.
+  ///
+  /// @code{.c}
+  /// GhosttyOscParser parser;
+  /// ghostty_osc_new(NULL, &parser);
+  ///
+  /// // Keep up to 1 KiB of each unknown sequence.
+  /// size_t max_bytes = 1024;
+  /// ghostty_osc_set(parser, GHOSTTY_OSC_OPT_UNKNOWN_MAX_BYTES, &max_bytes);
+  ///
+  /// // Feed the bytes between ESC ] and the terminator. OSC 7400 is made up
+  /// // for this example, so the parser does not implement it.
+  /// const char* input = "7400;status=busy";
+  /// for (size_t i = 0; input[i] != '\0'; i++) {
+  /// ghostty_osc_next(parser, (uint8_t)input[i]);
+  /// }
+  ///
+  /// // This sequence ended with BEL (0x07).
+  /// GhosttyOscCommand command = ghostty_osc_end(parser, 0x07);
+  /// if (ghostty_osc_command_type(command) == GHOSTTY_OSC_COMMAND_UNKNOWN) {
+  /// GhosttyString content;
+  /// ghostty_osc_command_data(command, GHOSTTY_OSC_DATA_UNKNOWN_CONTENT,
+  /// &content);
+  /// // content now holds "7400;status=busy".
+  /// }
+  ///
+  /// ghostty_osc_free(parser);
+  /// @endcode
+  ///
   /// Input type: size_t*
-  GHOSTTY_OSC_OPT_UNKNOWN_MAX_BYTES(0),
+  GHOSTTY_OSC_OPT_UNKNOWN_MAX_BYTES(1),
   GHOSTTY_OSC_OPT_MAX_VALUE(2147483647);
 
   final int value;
   const GhosttyOscOption(this.value);
 
   static GhosttyOscOption fromValue(int value) => switch (value) {
-    0 => GHOSTTY_OSC_OPT_UNKNOWN_MAX_BYTES,
+    0 => GHOSTTY_OSC_OPT_INVALID,
+    1 => GHOSTTY_OSC_OPT_UNKNOWN_MAX_BYTES,
     2147483647 => GHOSTTY_OSC_OPT_MAX_VALUE,
     _ => throw ArgumentError('Unknown value for GhosttyOscOption: $value'),
   };
@@ -10024,8 +11117,10 @@ enum GhosttyOscTerminator {
 
 /// A paste of clipboard contents into the terminal.
 ///
-/// This is a sized struct; set `size` to `sizeof(GhosttyPaste)`. The
-/// MIME type array and the strings it points to are borrowed only for
+/// This is a sized struct. Initialize it with GHOSTTY_INIT_SIZED(), then set
+/// the fields you need. See @ref sized-structs.
+///
+/// The MIME type array and the strings it points to are borrowed only for
 /// the duration of the ghostty_terminal_paste() call, as is everything
 /// the reader produces.
 final class GhosttyPaste extends ffi.Struct {
@@ -10075,7 +11170,7 @@ final class GhosttyPaste extends ffi.Struct {
   external GhosttyMimeReader reader;
 
   /// Write text that could inject commands. Call with false, confirm
-  /// with the user on GHOSTTY_REJECTED, and call again with true.
+  /// with the person using your terminal on GHOSTTY_REJECTED, and call again with true.
   @ffi.Bool()
   external bool allow_unsafe;
 }
@@ -10184,7 +11279,7 @@ final class GhosttyPointValue extends ffi.Union {
 /// What a blocked program needs from the user, in a program status report
 /// (OSC 7501).
 ///
-/// @ingroup terminal
+/// @ingroup effects
 enum GhosttyProgramStatusKind {
   /// The program didn't say, or the state isn't
   /// GHOSTTY_PROGRAM_STATUS_STATE_BLOCKED.
@@ -10219,7 +11314,7 @@ enum GhosttyProgramStatusKind {
 ///
 /// See GhosttyTerminalProgramStatus for an overview of the protocol.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 enum GhosttyProgramStatusState {
   /// At rest, waiting for the user's next instruction. For example, an
   /// interactive tool sitting at its own prompt.
@@ -10322,9 +11417,8 @@ typedef GhosttyRenderState = ffi.Pointer<GhosttyRenderStateImpl>;
 
 /// Render-state color information.
 ///
-/// This struct uses the sized-struct ABI pattern. Initialize with
-/// GHOSTTY_INIT_SIZED(GhosttyRenderStateColors) before querying
-/// GHOSTTY_RENDER_STATE_DATA_COLORS.
+/// This is a sized struct. Initialize it with GHOSTTY_INIT_SIZED() before
+/// querying GHOSTTY_RENDER_STATE_DATA_COLORS. See @ref sized-structs.
 ///
 /// Example:
 /// @code
@@ -10361,9 +11455,8 @@ final class GhosttyRenderStateColors extends ffi.Struct {
 
 /// Render-state cursor information.
 ///
-/// This struct uses the sized-struct ABI pattern. Initialize with
-/// GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor) before querying
-/// GHOSTTY_RENDER_STATE_DATA_CURSOR.
+/// This is a sized struct. Initialize it with GHOSTTY_INIT_SIZED() before
+/// querying GHOSTTY_RENDER_STATE_DATA_CURSOR. See @ref sized-structs.
 ///
 /// When viewport_has_value is false, viewport_x, viewport_y, and wide_tail
 /// contain undefined data and must not be read.
@@ -10406,10 +11499,9 @@ final class GhosttyRenderStateCursor extends ffi.Struct {
   @ffi.UnsignedInt()
   external int visual_styleAsInt;
 
-  GhosttyRenderStateCursorVisualStyle get visual_style =>
-      GhosttyRenderStateCursorVisualStyle.fromValue(visual_styleAsInt);
-  set visual_style(GhosttyRenderStateCursorVisualStyle value) =>
-      visual_styleAsInt = value.value;
+  GhosttyCursorStyle get visual_style =>
+      GhosttyCursorStyle.fromValue(visual_styleAsInt);
+  set visual_style(GhosttyCursorStyle value) => visual_styleAsInt = value.value;
 
   static ffi.Pointer<GhosttyRenderStateCursor> $allocate(
     ffi.Allocator $allocator, {
@@ -10421,7 +11513,7 @@ final class GhosttyRenderStateCursor extends ffi.Struct {
     required bool visible,
     required bool blinking,
     required bool password_input,
-    required GhosttyRenderStateCursorVisualStyle visual_style,
+    required GhosttyCursorStyle visual_style,
   }) => $allocator<GhosttyRenderStateCursor>()
     ..ref.size = size
     ..ref.viewport_has_value = viewport_has_value
@@ -10432,39 +11524,6 @@ final class GhosttyRenderStateCursor extends ffi.Struct {
     ..ref.blinking = blinking
     ..ref.password_input = password_input
     ..ref.visual_style = visual_style;
-}
-
-/// Visual style of the cursor.
-///
-/// @ingroup render
-enum GhosttyRenderStateCursorVisualStyle {
-  /// Bar cursor (DECSCUSR 5, 6).
-  GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BAR(0),
-
-  /// Block cursor (DECSCUSR 1, 2).
-  GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BLOCK(1),
-
-  /// Underline cursor (DECSCUSR 3, 4).
-  GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_UNDERLINE(2),
-
-  /// Hollow block cursor.
-  GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BLOCK_HOLLOW(3),
-  GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_MAX_VALUE(2147483647);
-
-  final int value;
-  const GhosttyRenderStateCursorVisualStyle(this.value);
-
-  static GhosttyRenderStateCursorVisualStyle fromValue(int value) =>
-      switch (value) {
-        0 => GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BAR,
-        1 => GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BLOCK,
-        2 => GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_UNDERLINE,
-        3 => GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BLOCK_HOLLOW,
-        2147483647 => GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_MAX_VALUE,
-        _ => throw ArgumentError(
-          'Unknown value for GhosttyRenderStateCursorVisualStyle: $value',
-        ),
-      };
 }
 
 /// Queryable data kinds for ghostty_render_state_get().
@@ -10491,7 +11550,7 @@ enum GhosttyRenderStateData {
   ///
   /// The iterator visits every row the last update captured, from top
   /// to bottom. This is exactly the viewport unless overscan was
-  /// requested with GHOSTTY_RENDER_STATE_OPTION_OVERSCAN.
+  /// requested with GHOSTTY_RENDER_STATE_OPT_OVERSCAN.
   GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR(4),
 
   /// Default/current background color (GhosttyColorRgb).
@@ -10501,8 +11560,7 @@ enum GhosttyRenderStateData {
   GHOSTTY_RENDER_STATE_DATA_COLOR_FOREGROUND(6),
 
   /// Cursor color when explicitly set by terminal state (GhosttyColorRgb).
-  /// Returns GHOSTTY_INVALID_VALUE if no explicit cursor color is set;
-  /// use COLOR_CURSOR_HAS_VALUE to check first.
+  /// Returns GHOSTTY_NO_VALUE if no explicit cursor color is set.
   GHOSTTY_RENDER_STATE_DATA_COLOR_CURSOR(7),
 
   /// Whether an explicit cursor color is set (bool).
@@ -10511,7 +11569,7 @@ enum GhosttyRenderStateData {
   /// The active 256-color palette (GhosttyColorRgb[256]).
   GHOSTTY_RENDER_STATE_DATA_COLOR_PALETTE(9),
 
-  /// The visual style of the cursor (GhosttyRenderStateCursorVisualStyle).
+  /// The visual style of the cursor (GhosttyCursorStyle).
   GHOSTTY_RENDER_STATE_DATA_CURSOR_VISUAL_STYLE(10),
 
   /// Whether the cursor is visible based on terminal modes (bool).
@@ -10524,19 +11582,20 @@ enum GhosttyRenderStateData {
   GHOSTTY_RENDER_STATE_DATA_CURSOR_PASSWORD_INPUT(13),
 
   /// Whether the cursor is visible within the viewport (bool).
-  /// If false, the cursor viewport position values are undefined.
+  /// If false, querying the cursor viewport position values returns
+  /// GHOSTTY_NO_VALUE.
   GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_HAS_VALUE(14),
 
   /// Cursor viewport x position in cells (uint16_t).
-  /// Only valid when CURSOR_VIEWPORT_HAS_VALUE is true.
+  /// Returns GHOSTTY_NO_VALUE when CURSOR_VIEWPORT_HAS_VALUE is false.
   GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_X(15),
 
   /// Cursor viewport y position in cells (uint16_t).
-  /// Only valid when CURSOR_VIEWPORT_HAS_VALUE is true.
+  /// Returns GHOSTTY_NO_VALUE when CURSOR_VIEWPORT_HAS_VALUE is false.
   GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_Y(16),
 
   /// Whether the cursor is on the tail of a wide character (bool).
-  /// Only valid when CURSOR_VIEWPORT_HAS_VALUE is true.
+  /// Returns GHOSTTY_NO_VALUE when CURSOR_VIEWPORT_HAS_VALUE is false.
   GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_WIDE_TAIL(17),
 
   /// All cursor state in one sized struct (GhosttyRenderStateCursor).
@@ -10555,22 +11614,21 @@ enum GhosttyRenderStateData {
   GHOSTTY_RENDER_STATE_DATA_OVERSCAN(20),
 
   /// The overscan request most recently set with
-  /// GHOSTTY_RENDER_STATE_OPTION_OVERSCAN (GhosttyRenderStateOverscan).
+  /// GHOSTTY_RENDER_STATE_OPT_OVERSCAN (GhosttyRenderStateOverscan).
   /// The next update uses this request. Both sides are zero if it was
   /// never set.
   GHOSTTY_RENDER_STATE_DATA_OVERSCAN_REQUEST(21),
 
   /// Populate an existing GhosttyRenderStateImageIterator with the image
-  /// placements found by the last update. See "Images" in the render
-  /// state overview.
+  /// placements found by the last update. See @ref guide-images-drawing.
   GHOSTTY_RENDER_STATE_DATA_IMAGE_ITERATOR(22),
 
   /// A value (uint64_t) that changes whenever an update changes the
   /// placements that GHOSTTY_RENDER_STATE_DATA_IMAGE_ITERATOR returns. If
   /// it matches the value from the last time you read the iterator, the
   /// placements are the same and you don't need to read them again. See
-  /// "Knowing When Images Changed" in the render state overview for an
-  /// example and for exactly when the value changes.
+  /// @ref guide-images-changes for an example and for exactly when the
+  /// value changes.
   ///
   /// The value belongs to the whole list. To know when the pixels of a
   /// single image changed, use
@@ -10673,13 +11731,13 @@ enum GhosttyRenderStateImageData {
   /// moves to a new frame. Use it as part of your texture cache key,
   /// with the protocol and image ID: if it matches the texture you have,
   /// you don't need to read the pixels again. For Kitty graphics, this
-  /// is the same value as GHOSTTY_KITTY_IMAGE_DATA_GENERATION.
+  /// is the same value as GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_GENERATION.
   ///
   /// To know when the list of placements as a whole changed, use
   /// GHOSTTY_RENDER_STATE_DATA_IMAGE_PLACEMENTS_GENERATION.
   GHOSTTY_RENDER_STATE_IMAGE_DATA_IMAGE_GENERATION(3),
 
-  /// The layer to draw the image in (GhosttyRenderStateImageLayer).
+  /// The layer to draw the image in (GhosttyImageLayer).
   GHOSTTY_RENDER_STATE_IMAGE_DATA_LAYER(4),
 
   /// The z-index (int32_t), which orders images within a layer. Images
@@ -10692,8 +11750,7 @@ enum GhosttyRenderStateImageData {
   /// column of the viewport. Fixed and relative placements are reported
   /// at their full size, so they can start to the left of the viewport,
   /// which gives a negative value. Virtual placements never do. See
-  /// "Images Partly Outside the Captured Rows" in the @ref render
-  /// documentation.
+  /// @ref guide-images-clipping.
   GHOSTTY_RENDER_STATE_IMAGE_DATA_VIEWPORT_COL(6),
 
   /// The row of the top-left cell (int32_t), where 0 is the top row of
@@ -10701,8 +11758,8 @@ enum GhosttyRenderStateImageData {
   /// a negative row, the same as GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y.
   /// Fixed and relative placements are reported at their full size, so
   /// they can also start above the first overscan row. Virtual
-  /// placements are always inside the captured rows. See "Images Partly
-  /// Outside the Captured Rows" in the @ref render documentation.
+  /// placements are always inside the captured rows. See
+  /// @ref guide-images-clipping.
   GHOSTTY_RENDER_STATE_IMAGE_DATA_VIEWPORT_ROW(7),
 
   /// The number of columns of cells the placement covers (uint32_t).
@@ -10802,39 +11859,6 @@ typedef GhosttyRenderStateImageIterator =
 
 final class GhosttyRenderStateImageIteratorImpl extends ffi.Opaque {}
 
-/// Where an image is drawn relative to the terminal's text.
-///
-/// Draw the layers in this order: every image below backgrounds, then
-/// cell backgrounds, then images below text, then text, then images above
-/// text. Within a layer, draw images in order of their z-index, lowest
-/// first.
-///
-/// @ingroup render
-enum GhosttyRenderStateImageLayer {
-  /// Below the cell background colors.
-  GHOSTTY_RENDER_STATE_IMAGE_LAYER_BELOW_BACKGROUND(0),
-
-  /// Above the cell background colors and below the text.
-  GHOSTTY_RENDER_STATE_IMAGE_LAYER_BELOW_TEXT(1),
-
-  /// Above the text.
-  GHOSTTY_RENDER_STATE_IMAGE_LAYER_ABOVE_TEXT(2),
-  GHOSTTY_RENDER_STATE_IMAGE_LAYER_MAX_VALUE(2147483647);
-
-  final int value;
-  const GhosttyRenderStateImageLayer(this.value);
-
-  static GhosttyRenderStateImageLayer fromValue(int value) => switch (value) {
-    0 => GHOSTTY_RENDER_STATE_IMAGE_LAYER_BELOW_BACKGROUND,
-    1 => GHOSTTY_RENDER_STATE_IMAGE_LAYER_BELOW_TEXT,
-    2 => GHOSTTY_RENDER_STATE_IMAGE_LAYER_ABOVE_TEXT,
-    2147483647 => GHOSTTY_RENDER_STATE_IMAGE_LAYER_MAX_VALUE,
-    _ => throw ArgumentError(
-      'Unknown value for GhosttyRenderStateImageLayer: $value',
-    ),
-  };
-}
-
 final class GhosttyRenderStateImpl extends ffi.Opaque {}
 
 /// The kinds of Kitty graphics placements in a render state's image list.
@@ -10867,8 +11891,7 @@ enum GhosttyRenderStateKittyPlacementKind {
   /// part of it is in the captured rows, even if the parent isn't, so it
   /// may need to be clipped when drawn.
   ///
-  /// See "Kitty Graphics Relative Placements" in the @ref render
-  /// documentation.
+  /// See @ref guide-images-relative.
   GHOSTTY_RENDER_STATE_KITTY_PLACEMENT_KIND_RELATIVE(1),
 
   /// A placement at a cell on the screen. It scrolls with the text,
@@ -10876,8 +11899,8 @@ enum GhosttyRenderStateKittyPlacementKind {
   /// chose, so it can be in any layer.
   ///
   /// It is included at its full size when any part of it is in the
-  /// captured rows, so it may need to be clipped when drawn. See "Images
-  /// Partly Outside the Captured Rows" in the @ref render documentation.
+  /// captured rows, so it may need to be clipped when drawn. See
+  /// @ref guide-images-clipping.
   GHOSTTY_RENDER_STATE_KITTY_PLACEMENT_KIND_FIXED(2),
   GHOSTTY_RENDER_STATE_KITTY_PLACEMENT_KIND_MAX_VALUE(2147483647);
 
@@ -10900,26 +11923,34 @@ enum GhosttyRenderStateKittyPlacementKind {
 ///
 /// @ingroup render
 enum GhosttyRenderStateOption {
-  /// Set dirty state (GhosttyRenderStateDirty).
-  GHOSTTY_RENDER_STATE_OPTION_DIRTY(0),
+  /// Not a real option. ghostty_render_state_set() returns
+  /// GHOSTTY_INVALID_VALUE for it. Its value is 0, so a zeroed or
+  /// uninitialized variable is never mistaken for a real option.
+  GHOSTTY_RENDER_STATE_OPT_INVALID(0),
+
+  /// Set dirty state (GhosttyRenderStateDirty). Each update sets this
+  /// value itself, so there is no default to restore and a NULL value
+  /// returns GHOSTTY_INVALID_VALUE.
+  GHOSTTY_RENDER_STATE_OPT_DIRTY(1),
 
   /// Request overscan rows above and below the viewport
   /// (GhosttyRenderStateOverscan). The request takes effect on the next
   /// update and stays in effect until it is changed. Both sides are zero
-  /// by default, which captures only the viewport. The rows of the last
-  /// update can still be read after changing the request. Expect a full
-  /// redraw on the update after a change. See "Overscan" in the render
-  /// state overview.
-  GHOSTTY_RENDER_STATE_OPTION_OVERSCAN(1),
-  GHOSTTY_RENDER_STATE_OPTION_MAX_VALUE(2147483647);
+  /// by default, which captures only the viewport. A NULL value restores
+  /// that default. The rows of the last update can still be read after
+  /// changing the request. Expect a full redraw on the update after a
+  /// change. See @ref guide-rendering-overscan.
+  GHOSTTY_RENDER_STATE_OPT_OVERSCAN(2),
+  GHOSTTY_RENDER_STATE_OPT_MAX_VALUE(2147483647);
 
   final int value;
   const GhosttyRenderStateOption(this.value);
 
   static GhosttyRenderStateOption fromValue(int value) => switch (value) {
-    0 => GHOSTTY_RENDER_STATE_OPTION_DIRTY,
-    1 => GHOSTTY_RENDER_STATE_OPTION_OVERSCAN,
-    2147483647 => GHOSTTY_RENDER_STATE_OPTION_MAX_VALUE,
+    0 => GHOSTTY_RENDER_STATE_OPT_INVALID,
+    1 => GHOSTTY_RENDER_STATE_OPT_DIRTY,
+    2 => GHOSTTY_RENDER_STATE_OPT_OVERSCAN,
+    2147483647 => GHOSTTY_RENDER_STATE_OPT_MAX_VALUE,
     _ => throw ArgumentError(
       'Unknown value for GhosttyRenderStateOption: $value',
     ),
@@ -10929,9 +11960,9 @@ enum GhosttyRenderStateOption {
 /// A number of rows above and below the viewport.
 ///
 /// This is used both to request overscan with
-/// GHOSTTY_RENDER_STATE_OPTION_OVERSCAN and to report how many rows an
-/// update captured with GHOSTTY_RENDER_STATE_DATA_OVERSCAN. See "Overscan"
-/// in the render state overview for how the extra rows are used.
+/// GHOSTTY_RENDER_STATE_OPT_OVERSCAN and to report how many rows an
+/// update captured with GHOSTTY_RENDER_STATE_DATA_OVERSCAN. See
+/// @ref guide-rendering-overscan for how the extra rows are used.
 ///
 /// @ingroup render
 final class GhosttyRenderStateOverscan extends ffi.Struct {
@@ -10975,31 +12006,54 @@ enum GhosttyRenderStateRowCellsData {
   /// (uint32_t). Returns 0 if the cell has no text.
   GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_LEN(3),
 
-  /// Write grapheme codepoints into a caller-provided buffer (uint32_t*).
-  /// The buffer must be at least graphemes_len elements. The base codepoint
-  /// is written first, followed by any extra codepoints.
+  /// Copy the cell's grapheme codepoints into a buffer you provide
+  /// (GhosttyCodepointBuffer).
+  ///
+  /// The base codepoint comes first, followed by any extra codepoints. Up
+  /// to cap codepoints are written, and len is set to the total number of
+  /// codepoints in the cell. If they do not all fit, this returns
+  /// GHOSTTY_OUT_OF_SPACE and the buffer holds the first cap of them. A
+  /// cell with no text returns GHOSTTY_SUCCESS with len set to 0.
+  ///
+  /// @code{.c}
+  /// uint32_t codepoints[16];
+  /// GhosttyCodepointBuffer graphemes = {.ptr = codepoints, .cap = 16};
+  /// GhosttyResult result = ghostty_render_state_row_cells_get(
+  /// cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF, &graphemes);
+  /// if (result == GHOSTTY_OUT_OF_SPACE) {
+  /// // The cell has graphemes.len codepoints, but only the first 16
+  /// // were written. Retry with a larger buffer to get the rest.
+  /// }
+  /// @endcode
   GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF(4),
 
   /// The resolved background color of the cell (GhosttyColorRgb).
   /// Flattens the three possible sources: content-tag bg_color_rgb,
   /// content-tag bg_color_palette (looked up in the palette), or the
-  /// style's bg_color. Returns GHOSTTY_INVALID_VALUE if the cell has
-  /// no background color, in which case the caller should use whatever
-  /// default background color it wants (e.g. the terminal background).
+  /// style's bg_color.
+  ///
+  /// Returns GHOSTTY_NO_VALUE if the cell has no background color of its
+  /// own. Draw it with your default background, such as the terminal's:
+  ///
+  /// @code{.c}
+  /// GhosttyColorRgb bg;
+  /// GhosttyResult result = ghostty_render_state_row_cells_get(
+  /// cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &bg);
+  /// if (result == GHOSTTY_NO_VALUE) bg = colors.background;
+  /// @endcode
   GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR(5),
 
   /// The resolved foreground color of the cell (GhosttyColorRgb).
   /// Resolves palette indices through the palette. Bold color handling
-  /// is not applied; the caller should handle bold styling separately.
-  /// Returns GHOSTTY_INVALID_VALUE if the cell has no explicit foreground
-  /// color, in which case the caller should use whatever default foreground
-  /// color it wants (e.g. the terminal foreground).
+  /// is not applied; you should handle bold styling separately.
+  /// Returns GHOSTTY_NO_VALUE if the cell has no foreground color of its
+  /// own. Draw it with your default foreground, such as the terminal's.
   GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR(6),
 
   /// Whether the cell is contained within the current selection (bool).
   /// This returns true when the cell's column is within the current row's
   /// row-local selection range, and false otherwise. Rendering policy for
-  /// selected cells (colors, inversion, etc.) is left to the caller.
+  /// selected cells (colors, inversion, etc.) is left to you.
   ///
   /// Renderers that can draw cells in spans may be more efficient querying
   /// GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION once per row and applying that
@@ -11093,8 +12147,8 @@ enum GhosttyRenderStateRowData {
   GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y(6),
 
   /// The row's identity across updates (GhosttyRenderStateRowId). This
-  /// works with or without overscan. See "Row Identity" in the render
-  /// state overview.
+  /// works with or without overscan. See
+  /// @ref guide-rendering-row-identity.
   GHOSTTY_RENDER_STATE_ROW_DATA_ID(7),
   GHOSTTY_RENDER_STATE_ROW_DATA_MAX_VALUE(2147483647);
 
@@ -11128,7 +12182,7 @@ enum GhosttyRenderStateRowData {
 /// bool same = a.bits[0] == b.bits[0] && a.bits[1] == b.bits[1];
 /// @endcode
 ///
-/// See "Row Identity" in the render state overview for how to use ids.
+/// See @ref guide-rendering-row-identity for how to use ids.
 ///
 /// @ingroup render
 final class GhosttyRenderStateRowId extends ffi.Struct {
@@ -11149,16 +12203,24 @@ final class GhosttyRenderStateRowIteratorImpl extends ffi.Opaque {}
 ///
 /// @ingroup render
 enum GhosttyRenderStateRowOption {
-  /// Set dirty state for the current row (bool).
-  GHOSTTY_RENDER_STATE_ROW_OPTION_DIRTY(0),
-  GHOSTTY_RENDER_STATE_ROW_OPTION_MAX_VALUE(2147483647);
+  /// Not a real option. ghostty_render_state_row_set() returns
+  /// GHOSTTY_INVALID_VALUE for it. Its value is 0, so a zeroed or
+  /// uninitialized variable is never mistaken for a real option.
+  GHOSTTY_RENDER_STATE_ROW_OPT_INVALID(0),
+
+  /// Set dirty state for the current row (bool). Each update sets this
+  /// value itself, so there is no default to restore and a NULL value
+  /// returns GHOSTTY_INVALID_VALUE.
+  GHOSTTY_RENDER_STATE_ROW_OPT_DIRTY(1),
+  GHOSTTY_RENDER_STATE_ROW_OPT_MAX_VALUE(2147483647);
 
   final int value;
   const GhosttyRenderStateRowOption(this.value);
 
   static GhosttyRenderStateRowOption fromValue(int value) => switch (value) {
-    0 => GHOSTTY_RENDER_STATE_ROW_OPTION_DIRTY,
-    2147483647 => GHOSTTY_RENDER_STATE_ROW_OPTION_MAX_VALUE,
+    0 => GHOSTTY_RENDER_STATE_ROW_OPT_INVALID,
+    1 => GHOSTTY_RENDER_STATE_ROW_OPT_DIRTY,
+    2147483647 => GHOSTTY_RENDER_STATE_ROW_OPT_MAX_VALUE,
     _ => throw ArgumentError(
       'Unknown value for GhosttyRenderStateRowOption: $value',
     ),
@@ -11167,9 +12229,8 @@ enum GhosttyRenderStateRowOption {
 
 /// Row-local selection range.
 ///
-/// This struct uses the sized-struct ABI pattern. Initialize with
-/// GHOSTTY_INIT_SIZED(GhosttyRenderStateRowSelection) before querying
-/// GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION.
+/// This is a sized struct. Initialize it with GHOSTTY_INIT_SIZED() before
+/// querying GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION. See @ref sized-structs.
 ///
 /// Querying GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION returns GHOSTTY_NO_VALUE
 /// if the current row does not intersect the current selection.
@@ -11200,6 +12261,18 @@ final class GhosttyRenderStateRowSelection extends ffi.Struct {
 }
 
 /// Result codes for libghostty-vt operations.
+///
+/// Functions that can fail return one of these codes. GHOSTTY_SUCCESS is
+/// zero and every error is negative, so `result < 0` tests for any error.
+///
+/// Functions that read or write values by key, such as
+/// ghostty_terminal_get(), return GHOSTTY_UNSUPPORTED for a key that this
+/// version of the library does not know. See @ref values for how to use
+/// that to support older versions of the library. Functions of an
+/// optional feature that this build leaves out return it too. See
+/// @ref features.
+///
+/// @ingroup core_types
 enum GhosttyResult {
   /// Operation completed successfully
   GHOSTTY_SUCCESS(0),
@@ -11207,7 +12280,12 @@ enum GhosttyResult {
   /// Operation failed due to failed allocation
   GHOSTTY_OUT_OF_MEMORY(-1),
 
-  /// Operation failed due to invalid value
+  /// An argument is not valid.
+  ///
+  /// For example, a NULL pointer where a value is required, an enum value
+  /// that is out of range, or a sized struct whose size is too small.
+  /// When a key is involved, this means the library knows the key but a
+  /// value passed with it is wrong. Compare GHOSTTY_UNSUPPORTED.
   GHOSTTY_INVALID_VALUE(-2),
 
   /// Operation failed because the provided buffer was too small
@@ -11223,9 +12301,23 @@ enum GhosttyResult {
   GHOSTTY_LIMIT_EXCEEDED(-6),
 
   /// Operation was rejected by a safety check (e.g. pasted text that could
-  /// inject commands). Nothing was done. Confirm with the user and retry
+  /// inject commands). Nothing was done. Confirm with the person using your terminal and retry
   /// with the operation's allow flag set.
   GHOSTTY_REJECTED(-7),
+
+  /// This library cannot do what was asked.
+  ///
+  /// Returned by the functions that read or write values by key when the
+  /// key is newer than the library. Nothing is read or written. This
+  /// usually means the program was built with a newer header than the
+  /// library it is running with. Check for it to fall back gracefully, as
+  /// shown in @ref values-older-libraries.
+  ///
+  /// Also returned by every function of an optional feature that this
+  /// build leaves out. For example, ghostty_snapshot_encode() returns it
+  /// when the library was built without the `%snapshot` feature. See
+  /// @ref features.
+  GHOSTTY_UNSUPPORTED(-8),
   GHOSTTY_RESULT_MAX_VALUE(2147483647);
 
   final int value;
@@ -11240,6 +12332,7 @@ enum GhosttyResult {
     -5 => GHOSTTY_IO_ERROR,
     -6 => GHOSTTY_LIMIT_EXCEEDED,
     -7 => GHOSTTY_REJECTED,
+    -8 => GHOSTTY_UNSUPPORTED,
     2147483647 => GHOSTTY_RESULT_MAX_VALUE,
     _ => throw ArgumentError('Unknown value for GhosttyResult: $value'),
   };
@@ -11377,37 +12470,42 @@ typedef GhosttySearch = ffi.Pointer<GhosttySearchImpl>;
 ///
 /// @ingroup search
 enum GhosttySearchData {
+  /// Not a real data type. ghostty_search_get() returns GHOSTTY_INVALID_VALUE
+  /// for it. Its value is 0, so a zeroed or uninitialized variable is never
+  /// mistaken for a real data type.
+  GHOSTTY_SEARCH_DATA_INVALID(0),
+
   /// Current search status: GhosttySearchStatus*.
-  GHOSTTY_SEARCH_DATA_STATUS(0),
+  GHOSTTY_SEARCH_DATA_STATUS(1),
 
   /// The needle this search is looking for: GhosttyString*. The bytes
   /// are borrowed from the search and remain valid until the needle is
   /// changed or the search is freed. Returns GHOSTTY_NO_VALUE when no
   /// needle is set.
-  GHOSTTY_SEARCH_DATA_NEEDLE(1),
+  GHOSTTY_SEARCH_DATA_NEEDLE(2),
 
   /// Total matches found so far on the active screen: size_t*. Zero
   /// until the first feed.
-  GHOSTTY_SEARCH_DATA_TOTAL_MATCHES(2),
+  GHOSTTY_SEARCH_DATA_TOTAL_MATCHES(3),
 
   /// Index of the selected match: size_t*. This indexes the newest to
   /// oldest ordering of GHOSTTY_SEARCH_DATA_MATCHES, where 0 is the
   /// newest match, so a "k of n" find bar renders index + 1 of
   /// GHOSTTY_SEARCH_DATA_TOTAL_MATCHES. Returns GHOSTTY_NO_VALUE when
   /// nothing is selected.
-  GHOSTTY_SEARCH_DATA_SELECTED_INDEX(3),
+  GHOSTTY_SEARCH_DATA_SELECTED_INDEX(4),
 
   /// The selected match: GhosttySelection*. This is an untracked
   /// snapshot with standard GhosttySelection lifetime rules. Returns
   /// GHOSTTY_NO_VALUE when nothing is selected.
-  GHOSTTY_SEARCH_DATA_SELECTED_MATCH(4),
+  GHOSTTY_SEARCH_DATA_SELECTED_MATCH(5),
 
   /// All matches on the active screen, ordered newest to oldest, from
   /// the bottom of the active area up through scrollback:
   /// GhosttySelectionBuffer*. Set ptr to NULL with cap 0 to query the
   /// required capacity. An undersized buffer returns
   /// GHOSTTY_OUT_OF_SPACE with the required capacity in len.
-  GHOSTTY_SEARCH_DATA_MATCHES(5),
+  GHOSTTY_SEARCH_DATA_MATCHES(6),
 
   /// Matches on the pages covering the viewport, for drawing highlight
   /// rectangles: GhosttySelectionBuffer*. The list is computed during
@@ -11421,24 +12519,25 @@ enum GhosttySearchData {
   /// ghostty_terminal_point_from_grid_ref() clips this naturally: skip
   /// matches that fail the conversion or whose row is beyond the
   /// visible row count.
-  GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES(6),
+  GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES(7),
 
   /// Current scroll policy: GhosttySearchScroll*.
-  GHOSTTY_SEARCH_DATA_SELECT_SCROLL(7),
+  GHOSTTY_SEARCH_DATA_SELECT_SCROLL(8),
   GHOSTTY_SEARCH_DATA_MAX_VALUE(2147483647);
 
   final int value;
   const GhosttySearchData(this.value);
 
   static GhosttySearchData fromValue(int value) => switch (value) {
-    0 => GHOSTTY_SEARCH_DATA_STATUS,
-    1 => GHOSTTY_SEARCH_DATA_NEEDLE,
-    2 => GHOSTTY_SEARCH_DATA_TOTAL_MATCHES,
-    3 => GHOSTTY_SEARCH_DATA_SELECTED_INDEX,
-    4 => GHOSTTY_SEARCH_DATA_SELECTED_MATCH,
-    5 => GHOSTTY_SEARCH_DATA_MATCHES,
-    6 => GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES,
-    7 => GHOSTTY_SEARCH_DATA_SELECT_SCROLL,
+    0 => GHOSTTY_SEARCH_DATA_INVALID,
+    1 => GHOSTTY_SEARCH_DATA_STATUS,
+    2 => GHOSTTY_SEARCH_DATA_NEEDLE,
+    3 => GHOSTTY_SEARCH_DATA_TOTAL_MATCHES,
+    4 => GHOSTTY_SEARCH_DATA_SELECTED_INDEX,
+    5 => GHOSTTY_SEARCH_DATA_SELECTED_MATCH,
+    6 => GHOSTTY_SEARCH_DATA_MATCHES,
+    7 => GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES,
+    8 => GHOSTTY_SEARCH_DATA_SELECT_SCROLL,
     2147483647 => GHOSTTY_SEARCH_DATA_MAX_VALUE,
     _ => throw ArgumentError('Unknown value for GhosttySearchData: $value'),
   };
@@ -11451,8 +12550,13 @@ final class GhosttySearchImpl extends ffi.Opaque {}
 ///
 /// @ingroup search
 enum GhosttySearchOption {
+  /// Not a real option. ghostty_search_set() returns GHOSTTY_INVALID_VALUE for
+  /// it. Its value is 0, so a zeroed or uninitialized variable is never
+  /// mistaken for a real option.
+  GHOSTTY_SEARCH_OPT_INVALID(0),
+
   /// Set the needle to search for: const GhosttyString*. The bytes are
-  /// copied, so the caller's memory does not need to outlive the call.
+  /// copied, so your memory does not need to outlive the call.
   /// Matching is byte-exact except ASCII letters, which compare
   /// case-insensitively.
   ///
@@ -11463,53 +12567,33 @@ enum GhosttySearchOption {
   /// the needle and returns the search to idle.
   ///
   /// Replacing or clearing a needle releases tracked state held
-  /// within the terminal, so the caller must serialize this with all
+  /// within the terminal, so you must serialize this with all
   /// other access to the same terminal. Returns GHOSTTY_INVALID_VALUE
   /// after the terminal was freed.
-  GHOSTTY_SEARCH_OPT_NEEDLE(0),
+  GHOSTTY_SEARCH_OPT_NEEDLE(1),
 
-  /// Select the next match, moving toward older content: from the
-  /// bottom of the screen upward into history, the direction a search
-  /// from the prompt usually wants. Wraps around past the oldest
-  /// match.
-  ///
-  /// The value must be NULL. It is reserved for future use.
-  ///
-  /// This catches up with the terminal first, so it is safe to call at
-  /// any time relative to feeds. The viewport scrolls to the newly
-  /// selected match according to GHOSTTY_SEARCH_OPT_SELECT_SCROLL.
-  /// This reads the terminal, so the caller must serialize it with all
-  /// other access to the same terminal. Returns GHOSTTY_NO_VALUE when
-  /// there are no matches.
-  GHOSTTY_SEARCH_OPT_SELECT_NEXT(1),
-
-  /// Select the previous match, moving toward newer content, wrapping
-  /// around past the newest match. Otherwise identical to
-  /// GHOSTTY_SEARCH_OPT_SELECT_NEXT.
-  GHOSTTY_SEARCH_OPT_SELECT_PREV(2),
-
-  /// Set the scroll policy applied by the select options: const
-  /// GhosttySearchScroll*. The policy persists until changed. A NULL
-  /// value resets it to GHOSTTY_SEARCH_SCROLL_IF_NEEDED. This only
-  /// modifies search-owned state and never reads the terminal.
-  GHOSTTY_SEARCH_OPT_SELECT_SCROLL(3),
+  /// Set the scroll policy applied by ghostty_search_select_next() and
+  /// ghostty_search_select_prev(): const GhosttySearchScroll*. The
+  /// policy persists until changed. A NULL value resets it to
+  /// GHOSTTY_SEARCH_SCROLL_IF_NEEDED. This only modifies search-owned
+  /// state and never reads the terminal.
+  GHOSTTY_SEARCH_OPT_SELECT_SCROLL(4),
   GHOSTTY_SEARCH_OPT_MAX_VALUE(2147483647);
 
   final int value;
   const GhosttySearchOption(this.value);
 
   static GhosttySearchOption fromValue(int value) => switch (value) {
-    0 => GHOSTTY_SEARCH_OPT_NEEDLE,
-    1 => GHOSTTY_SEARCH_OPT_SELECT_NEXT,
-    2 => GHOSTTY_SEARCH_OPT_SELECT_PREV,
-    3 => GHOSTTY_SEARCH_OPT_SELECT_SCROLL,
+    0 => GHOSTTY_SEARCH_OPT_INVALID,
+    1 => GHOSTTY_SEARCH_OPT_NEEDLE,
+    4 => GHOSTTY_SEARCH_OPT_SELECT_SCROLL,
     2147483647 => GHOSTTY_SEARCH_OPT_MAX_VALUE,
     _ => throw ArgumentError('Unknown value for GhosttySearchOption: $value'),
   };
 }
 
 /// Scroll policy applied when a match becomes selected via
-/// GHOSTTY_SEARCH_OPT_SELECT_NEXT or GHOSTTY_SEARCH_OPT_SELECT_PREV.
+/// ghostty_search_select_next() or ghostty_search_select_prev().
 ///
 /// @ingroup search
 enum GhosttySearchScroll {
@@ -11563,42 +12647,59 @@ enum GhosttySearchStatus {
   };
 }
 
-/// A snapshot selection range defined by two grid references.
+/// A range of terminal content between two cells.
 ///
-/// Both endpoints are inclusive. The endpoints preserve selection direction
-/// and may be reversed; callers must not assume that start is the top-left
-/// endpoint or that end is the bottom-right endpoint.
+/// A selection is described by the two cells at its ends, `start` and `end`.
+/// Both ends are included in the selection. By default the selection is
+/// linear: it runs from `start` to `end` the way text flows, wrapping from
+/// the end of one row to the start of the next. Set `rectangle` to true to
+/// select a rectangular block instead, with `start` and `end` at opposite
+/// corners.
 ///
-/// When rectangle is false, the endpoints describe a linear selection. When
-/// rectangle is true, the same endpoints are interpreted as opposite corners
-/// of a rectangular/block selection.
+/// The ends keep the direction the user selected in. If the user dragged
+/// up or to the left, `start` comes after `end` in the terminal. Don't
+/// assume `start` is the top-left end. Use
+/// ghostty_terminal_selection_ordered() when you need the ends in order.
 ///
-/// The start and end values are untracked GhosttyGridRef snapshots and are
-/// only valid until the next mutating operation on the terminal that produced
-/// them unless the selection is reconstructed from tracked references.
+/// Both ends are untracked grid references, so a selection is only valid
+/// until the next call that changes the terminal. To keep a selection
+/// across changes, track its ends with GhosttyTrackedGridRef and build a new
+/// GhosttySelection from fresh snapshots when you need one.
 ///
-/// This is a sized struct. Use GHOSTTY_INIT_SIZED() to initialize it.
+/// Start with a zero-initialized value. The example below selects the first
+/// ten cells of the second row and makes that the terminal's active
+/// selection.
+///
+/// @code{.c}
+/// GhosttyPoint start_pt = {
+/// .tag = GHOSTTY_POINT_TAG_ACTIVE,
+/// .value = { .coordinate = { .x = 0, .y = 1 } },
+/// };
+/// GhosttyPoint end_pt = {
+/// .tag = GHOSTTY_POINT_TAG_ACTIVE,
+/// .value = { .coordinate = { .x = 9, .y = 1 } },
+/// };
+///
+/// GhosttySelection selection = {0};
+/// ghostty_terminal_grid_ref(terminal, start_pt, &selection.start);
+/// ghostty_terminal_grid_ref(terminal, end_pt, &selection.end);
+/// ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &selection);
+/// @endcode
+///
+/// The layout of this struct is frozen. It is 40 bytes on 64-bit targets
+/// and 20 bytes on 32-bit targets such as wasm32. If it ever needs to hold
+/// more, that will be a new type.
 ///
 /// @ingroup selection
 final class GhosttySelection extends ffi.Struct {
-  /// Size of this struct in bytes. Must be set to sizeof(GhosttySelection).
-  @ffi.Size()
-  external int size;
-
-  /// Start of the selection range (inclusive).
-  ///
-  /// This may be after end in terminal order. It is an untracked
-  /// GhosttyGridRef snapshot and follows untracked grid-ref lifetime rules.
+  /// The cell where the selection starts. It is included in the selection.
   external GhosttyGridRef start;
 
-  /// End of the selection range (inclusive).
-  ///
-  /// This may be before start in terminal order. It is an untracked
-  /// GhosttyGridRef snapshot and follows untracked grid-ref lifetime rules.
+  /// The cell where the selection ends. It is included in the selection.
   external GhosttyGridRef end;
 
-  /// Whether the endpoints are interpreted as a rectangular/block selection
-  /// rather than a linear selection.
+  /// Whether this is a rectangular selection. When true, `start` and `end`
+  /// are opposite corners of a block of cells.
   @ffi.Bool()
   external bool rectangle;
 }
@@ -11818,35 +12919,41 @@ final class GhosttySelectionGestureBehaviors extends ffi.Struct {
 ///
 /// @ingroup selection
 enum GhosttySelectionGestureData {
+  /// Not a real data type. ghostty_selection_gesture_get() returns
+  /// GHOSTTY_INVALID_VALUE for it. Its value is 0, so a zeroed or
+  /// uninitialized variable is never mistaken for a real data type.
+  GHOSTTY_SELECTION_GESTURE_DATA_INVALID(0),
+
   /// Current click count: uint8_t*. 0 means inactive.
-  GHOSTTY_SELECTION_GESTURE_DATA_CLICK_COUNT(0),
+  GHOSTTY_SELECTION_GESTURE_DATA_CLICK_COUNT(1),
 
   /// Whether the current/last left-click gesture has dragged: bool*.
-  GHOSTTY_SELECTION_GESTURE_DATA_DRAGGED(1),
+  GHOSTTY_SELECTION_GESTURE_DATA_DRAGGED(2),
 
   /// Current autoscroll request: GhosttySelectionGestureAutoscroll*.
-  GHOSTTY_SELECTION_GESTURE_DATA_AUTOSCROLL(2),
+  GHOSTTY_SELECTION_GESTURE_DATA_AUTOSCROLL(3),
 
   /// Current gesture behavior: GhosttySelectionGestureBehavior*.
-  GHOSTTY_SELECTION_GESTURE_DATA_BEHAVIOR(3),
+  GHOSTTY_SELECTION_GESTURE_DATA_BEHAVIOR(4),
 
   /// Current left-click anchor: GhosttyGridRef*.
   ///
   /// Returns GHOSTTY_NO_VALUE if there is no valid active anchor. On success,
   /// writes an untracked GhosttyGridRef snapshot with normal GhosttyGridRef
   /// lifetime rules.
-  GHOSTTY_SELECTION_GESTURE_DATA_ANCHOR(4),
+  GHOSTTY_SELECTION_GESTURE_DATA_ANCHOR(5),
   GHOSTTY_SELECTION_GESTURE_DATA_MAX_VALUE(2147483647);
 
   final int value;
   const GhosttySelectionGestureData(this.value);
 
   static GhosttySelectionGestureData fromValue(int value) => switch (value) {
-    0 => GHOSTTY_SELECTION_GESTURE_DATA_CLICK_COUNT,
-    1 => GHOSTTY_SELECTION_GESTURE_DATA_DRAGGED,
-    2 => GHOSTTY_SELECTION_GESTURE_DATA_AUTOSCROLL,
-    3 => GHOSTTY_SELECTION_GESTURE_DATA_BEHAVIOR,
-    4 => GHOSTTY_SELECTION_GESTURE_DATA_ANCHOR,
+    0 => GHOSTTY_SELECTION_GESTURE_DATA_INVALID,
+    1 => GHOSTTY_SELECTION_GESTURE_DATA_CLICK_COUNT,
+    2 => GHOSTTY_SELECTION_GESTURE_DATA_DRAGGED,
+    3 => GHOSTTY_SELECTION_GESTURE_DATA_AUTOSCROLL,
+    4 => GHOSTTY_SELECTION_GESTURE_DATA_BEHAVIOR,
+    5 => GHOSTTY_SELECTION_GESTURE_DATA_ANCHOR,
     2147483647 => GHOSTTY_SELECTION_GESTURE_DATA_MAX_VALUE,
     _ => throw ArgumentError(
       'Unknown value for GhosttySelectionGestureData: $value',
@@ -11872,28 +12979,33 @@ final class GhosttySelectionGestureEventImpl extends ffi.Opaque {}
 ///
 /// @ingroup selection
 enum GhosttySelectionGestureEventOption {
+  /// Not a real option. ghostty_selection_gesture_event_set() returns
+  /// GHOSTTY_INVALID_VALUE for it. Its value is 0, so a zeroed or
+  /// uninitialized variable is never mistaken for a real option.
+  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_INVALID(0),
+
   /// Grid reference under the pointer: GhosttyGridRef*.
   ///
   /// Required for PRESS and DRAG events. Optional for RELEASE events; when unset
   /// or cleared, release records that the pointer did not map to a valid cell.
-  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF(0),
+  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF(1),
 
   /// Surface-space pointer position: GhosttySurfacePosition*.
   ///
   /// Valid for PRESS, DRAG, and AUTOSCROLL_TICK.
-  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION(1),
+  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION(2),
 
   /// Maximum repeat-click distance in pixels: double*.
-  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REPEAT_DISTANCE(2),
+  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REPEAT_DISTANCE(3),
 
   /// Optional monotonic event time in nanoseconds: uint64_t*.
   ///
   /// If unset, press treats the event as untimed and only single-click behavior
   /// is available.
-  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_TIME_NS(3),
+  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_TIME_NS(4),
 
   /// Maximum interval between repeat clicks in nanoseconds: uint64_t*.
-  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REPEAT_INTERVAL_NS(4),
+  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REPEAT_INTERVAL_NS(5),
 
   /// Word-boundary codepoints: GhosttyCodepoints*.
   ///
@@ -11901,21 +13013,21 @@ enum GhosttySelectionGestureEventOption {
   /// operations that need word boundaries use Ghostty's defaults.
   ///
   /// Valid for PRESS, DRAG, AUTOSCROLL_TICK, and DEEP_PRESS.
-  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_WORD_BOUNDARY_CODEPOINTS(5),
+  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_WORD_BOUNDARY_CODEPOINTS(6),
 
   /// Selection behavior table: GhosttySelectionGestureBehaviors*.
   ///
   /// If unset, press uses the default behavior table: cell, word, line.
-  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_BEHAVIORS(6),
+  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_BEHAVIORS(7),
 
   /// Whether a drag or autoscroll tick should produce a rectangular selection: bool*.
-  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_RECTANGLE(7),
+  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_RECTANGLE(8),
 
   /// Drag display geometry: GhosttySelectionGestureGeometry*. Required for DRAG and AUTOSCROLL_TICK.
-  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_GEOMETRY(8),
+  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_GEOMETRY(9),
 
   /// Viewport coordinate for an autoscroll tick: GhosttyPointCoordinate*. Required for AUTOSCROLL_TICK.
-  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_VIEWPORT(9),
+  GHOSTTY_SELECTION_GESTURE_EVENT_OPT_VIEWPORT(10),
   GHOSTTY_SELECTION_GESTURE_EVENT_OPT_MAX_VALUE(2147483647);
 
   final int value;
@@ -11923,16 +13035,17 @@ enum GhosttySelectionGestureEventOption {
 
   static GhosttySelectionGestureEventOption fromValue(int value) =>
       switch (value) {
-        0 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF,
-        1 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION,
-        2 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REPEAT_DISTANCE,
-        3 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_TIME_NS,
-        4 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REPEAT_INTERVAL_NS,
-        5 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_WORD_BOUNDARY_CODEPOINTS,
-        6 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_BEHAVIORS,
-        7 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_RECTANGLE,
-        8 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_GEOMETRY,
-        9 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_VIEWPORT,
+        0 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_INVALID,
+        1 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF,
+        2 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION,
+        3 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REPEAT_DISTANCE,
+        4 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_TIME_NS,
+        5 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REPEAT_INTERVAL_NS,
+        6 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_WORD_BOUNDARY_CODEPOINTS,
+        7 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_BEHAVIORS,
+        8 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_RECTANGLE,
+        9 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_GEOMETRY,
+        10 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_VIEWPORT,
         2147483647 => GHOSTTY_SELECTION_GESTURE_EVENT_OPT_MAX_VALUE,
         _ => throw ArgumentError(
           'Unknown value for GhosttySelectionGestureEventOption: $value',
@@ -12054,7 +13167,7 @@ enum GhosttySelectionOrder {
 /// More kinds may be added in later versions, so ignore any kind you don't
 /// handle.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 enum GhosttySemanticPromptKind {
   /// Never reported. This exists so that a zeroed value is not mistaken
   /// for a real event.
@@ -12096,7 +13209,7 @@ enum GhosttySemanticPromptKind {
 /// right side of the line, or a prompt at the start of each extra line
 /// when a command spans several lines.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 enum GhosttySemanticPromptPromptKind {
   /// The main prompt shown before each command. This is used when the
   /// shell doesn't say which prompt it is drawing.
@@ -12137,6 +13250,10 @@ enum GhosttySemanticPromptPromptKind {
 ///
 /// A complete SGR attribute with both its type tag and associated value.
 /// Always check the tag field to determine which value union member is valid.
+///
+/// The parser handles SGR color attributes including 8-color, 16-color,
+/// 256-color, direct RGB, underline color, and reset forms. Color values use the
+/// shared @ref color types.
 ///
 /// Attributes without associated data (e.g., GHOSTTY_SGR_ATTR_BOLD) can be
 /// identified by tag alone; the value union is not used for these and
@@ -12562,7 +13679,7 @@ enum GhosttySnapshotDecoderData {
   ///
   /// These images can be placed and queried right away, but their pixels
   /// arrive later through ghostty_snapshot_decoder_next(). Until then,
-  /// GHOSTTY_KITTY_IMAGE_DATA_DATA_PTR returns GHOSTTY_NO_VALUE for them.
+  /// GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS returns GHOSTTY_NO_VALUE for them.
   /// This value becomes available after READY validates, and is zero in a
   /// library built without Kitty graphics.
   ///
@@ -12641,18 +13758,23 @@ final class GhosttySnapshotDecoderImpl extends ffi.Opaque {}
 /// ghostty_snapshot_decoder_set() after ghostty_snapshot_decoder_ready() or
 /// ghostty_snapshot_decoder_decode() returns GHOSTTY_INVALID_VALUE.
 enum GhosttySnapshotDecoderOption {
+  /// Not a real option. ghostty_snapshot_decoder_set() returns
+  /// GHOSTTY_INVALID_VALUE for it. Its value is 0, so a zeroed or
+  /// uninitialized variable is never mistaken for a real option.
+  GHOSTTY_SNAPSHOT_DECODER_OPT_INVALID(0),
+
   /// Largest non-ground continuation the decoder will accept.
   ///
   /// A value of zero accepts only snapshots whose VT parser is in the ground
   /// state. The decoder default matches the largest built-in APC protocol
-  /// buffer limit, currently 65 MiB.
+  /// buffer limit, currently 65 MiB. A NULL value restores the default.
   ///
   /// This is primarily an input validation limit. When
   /// GHOSTTY_SNAPSHOT_DECODER_OPT_RETAIN_CONTINUATION is true, the same value
   /// also becomes the continuation tracking limit on the returned terminal.
   ///
   /// Input type: size_t *
-  GHOSTTY_SNAPSHOT_DECODER_OPT_MAX_CONTINUATION_BYTES(0),
+  GHOSTTY_SNAPSHOT_DECODER_OPT_MAX_CONTINUATION_BYTES(1),
 
   /// Retain the decoded continuation on the returned terminal.
   ///
@@ -12662,15 +13784,16 @@ enum GhosttySnapshotDecoderOption {
   /// tracking limit. The existing ghostty_terminal_continuation_* APIs can then
   /// export the exact unfinished VT or UTF-8 input restored from the snapshot.
   ///
-  /// This is false by default. A maximum continuation size of zero leaves
-  /// tracking disabled. With a nonzero maximum, tracking remains enabled even
-  /// when the decoded continuation is empty. Exporting an empty continuation
-  /// does not disable it. Callers that do not need ongoing tracking must still
-  /// set GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES to zero after export and
+  /// This is false by default, and a NULL value restores false. A maximum
+  /// continuation size of zero leaves tracking disabled. With a nonzero
+  /// maximum, tracking remains enabled even when the decoded continuation is
+  /// empty. Exporting an empty continuation does not disable it. Callers
+  /// that do not need ongoing tracking must still set
+  /// GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES to zero after export and
   /// before writing post-snapshot input.
   ///
   /// Input type: bool *
-  GHOSTTY_SNAPSHOT_DECODER_OPT_RETAIN_CONTINUATION(1),
+  GHOSTTY_SNAPSHOT_DECODER_OPT_RETAIN_CONTINUATION(2),
 
   /// Compress scrollback history while it is restored.
   ///
@@ -12698,10 +13821,10 @@ enum GhosttySnapshotDecoderOption {
   /// On platforms that do not support scrollback compression, this option is
   /// accepted and has no effect.
   ///
-  /// This is false by default.
+  /// This is false by default, and a NULL value restores false.
   ///
   /// Input type: bool *
-  GHOSTTY_SNAPSHOT_DECODER_OPT_COMPRESS_HISTORY(2),
+  GHOSTTY_SNAPSHOT_DECODER_OPT_COMPRESS_HISTORY(3),
 
   /// Kitty graphics image storage limit, in bytes, for each restored screen.
   ///
@@ -12712,22 +13835,23 @@ enum GhosttySnapshotDecoderOption {
   /// the placements of evicted images are dropped with them. Zero disables
   /// Kitty graphics on the restored terminal.
   ///
-  /// The default is the storage limit of a new terminal. Change the limit
-  /// of a restored terminal later with
+  /// The default is the storage limit of a new terminal, and a NULL value
+  /// restores it. Change the limit of a restored terminal later with
   /// GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT.
   ///
   /// Input type: uint64_t *
-  GHOSTTY_SNAPSHOT_DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT(3),
+  GHOSTTY_SNAPSHOT_DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT(4),
   GHOSTTY_SNAPSHOT_DECODER_OPT_MAX_VALUE(2147483647);
 
   final int value;
   const GhosttySnapshotDecoderOption(this.value);
 
   static GhosttySnapshotDecoderOption fromValue(int value) => switch (value) {
-    0 => GHOSTTY_SNAPSHOT_DECODER_OPT_MAX_CONTINUATION_BYTES,
-    1 => GHOSTTY_SNAPSHOT_DECODER_OPT_RETAIN_CONTINUATION,
-    2 => GHOSTTY_SNAPSHOT_DECODER_OPT_COMPRESS_HISTORY,
-    3 => GHOSTTY_SNAPSHOT_DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT,
+    0 => GHOSTTY_SNAPSHOT_DECODER_OPT_INVALID,
+    1 => GHOSTTY_SNAPSHOT_DECODER_OPT_MAX_CONTINUATION_BYTES,
+    2 => GHOSTTY_SNAPSHOT_DECODER_OPT_RETAIN_CONTINUATION,
+    3 => GHOSTTY_SNAPSHOT_DECODER_OPT_COMPRESS_HISTORY,
+    4 => GHOSTTY_SNAPSHOT_DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT,
     2147483647 => GHOSTTY_SNAPSHOT_DECODER_OPT_MAX_VALUE,
     _ => throw ArgumentError(
       'Unknown value for GhosttySnapshotDecoderOption: $value',
@@ -12771,6 +13895,8 @@ enum GhosttySnapshotDecoderProgressKind {
 /// for the lifetime documented by the API that produces or consumes it.
 /// Empty strings produced by the library have a non-NULL pointer to valid
 /// storage.
+///
+/// @ingroup core_types
 final class GhosttyString extends ffi.Struct {
   /// Pointer to the string bytes.
   external ffi.Pointer<ffi.Uint8> ptr;
@@ -12790,73 +13916,91 @@ final class GhosttyString extends ffi.Struct {
 
 /// Terminal cell style.
 ///
-/// Describes the complete visual style for a terminal cell, including
-/// foreground, background, and underline colors, as well as text
-/// decoration flags. The underline field uses the same values as
-/// GhosttySgrUnderline.
+/// The complete visual style of a terminal cell: foreground, background,
+/// and underline colors, plus text attributes such as bold and the
+/// underline style.
 ///
-/// This is a sized struct. Use GHOSTTY_INIT_SIZED() to initialize it.
+/// The layout of this struct is fixed. It is 16 bytes on every platform
+/// and will not change in future versions, so it does not have a size
+/// field and does not need GHOSTTY_INIT_SIZED(). If a future version
+/// needs more style attributes, it will add a new type instead of
+/// changing this one.
+///
+/// Reserved bits are always zero in a style written by the library.
+/// This means two styles from the library can be compared with memcmp().
+///
+/// @code{.c}
+/// GhosttyStyle style;
+/// ghostty_render_state_row_cells_get(
+/// cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style);
+///
+/// if (style.flags & GHOSTTY_STYLE_FLAG_BOLD) {
+/// // Draw with a bold font.
+/// }
+///
+/// if (GHOSTTY_STYLE_UNDERLINE(style) != GHOSTTY_SGR_UNDERLINE_NONE) {
+/// // Draw an underline, colored by style.underline_color if it is set.
+/// }
+/// @endcode
 ///
 /// @ingroup style
 final class GhosttyStyle extends ffi.Struct {
-  @ffi.Size()
-  external int size;
-
+  /// Foreground (text) color.
   external GhosttyStyleColor fg_color;
 
+  /// Background color.
   external GhosttyStyleColor bg_color;
 
+  /// Underline color.
   external GhosttyStyleColor underline_color;
 
-  @ffi.Bool()
-  external bool bold;
+  /// Text attributes and underline style. See GhosttyStyleFlags.
+  @GhosttyStyleFlags()
+  external int flags;
 
-  @ffi.Bool()
-  external bool italic;
-
-  @ffi.Bool()
-  external bool faint;
-
-  @ffi.Bool()
-  external bool blink;
-
-  @ffi.Bool()
-  external bool inverse;
-
-  @ffi.Bool()
-  external bool invisible;
-
-  @ffi.Bool()
-  external bool strikethrough;
-
-  @ffi.Bool()
-  external bool overline;
-
-  /// < One of GHOSTTY_SGR_UNDERLINE_* values
-  @ffi.Int()
-  external int underline;
+  /// Reserved for future use. Always zero.
+  @ffi.Uint16()
+  external int reserved;
 }
 
-/// Style color (tagged union).
+/// Style color.
 ///
-/// A color used in a style attribute. Can be unset (none), a palette
-/// index, or a direct RGB value.
+/// A color used by a style. It is either unset, an index into the
+/// terminal palette, or a direct RGB value. The struct is four bytes: a
+/// one-byte tag followed by the three-byte value.
+///
+/// An unset color means the style does not choose a color. Use the
+/// terminal's default color for that slot instead.
+///
+/// @code{.c}
+/// switch (style.fg_color.tag) {
+/// case GHOSTTY_STYLE_COLOR_NONE:
+/// // Use the terminal's default foreground color.
+/// break;
+/// case GHOSTTY_STYLE_COLOR_PALETTE:
+/// // Look up style.fg_color.value.palette in the palette.
+/// break;
+/// case GHOSTTY_STYLE_COLOR_RGB:
+/// // Use style.fg_color.value.rgb directly.
+/// break;
+/// }
+/// @endcode
 ///
 /// @ingroup style
 final class GhosttyStyleColor extends ffi.Struct {
-  @ffi.UnsignedInt()
-  external int tagAsInt;
+  /// The kind of color. One of the GhosttyStyleColorTag values.
+  @ffi.Uint8()
+  external int tag;
 
-  GhosttyStyleColorTag get tag => GhosttyStyleColorTag.fromValue(tagAsInt);
-  set tag(GhosttyStyleColorTag value) => tagAsInt = value.value;
-
+  /// The color data. Which field is valid depends on `tag`.
   external GhosttyStyleColorValue value;
 }
 
 /// Style color tags.
 ///
-/// These values identify the type of color in a style color.
-/// Use the tag to determine which field in the color value union to access.
+/// Identifies which kind of color a GhosttyStyleColor holds. The tag is
+/// stored in the one-byte `tag` field of GhosttyStyleColor, so compare
+/// that field against these values.
 ///
 /// @ingroup style
 enum GhosttyStyleColorTag {
@@ -12877,9 +14021,15 @@ enum GhosttyStyleColorTag {
   };
 }
 
-/// Style color value union.
+/// Style color value.
 ///
-/// Use the tag to determine which field is active.
+/// The color data of a GhosttyStyleColor, three bytes long. The tag of
+/// the containing color says which field to read:
+///
+/// - GHOSTTY_STYLE_COLOR_NONE: no field is set and all bytes are zero.
+/// - GHOSTTY_STYLE_COLOR_PALETTE: read `palette`. The remaining two
+/// bytes are zero.
+/// - GHOSTTY_STYLE_COLOR_RGB: read `rgb`.
 ///
 /// @ingroup style
 final class GhosttyStyleColorValue extends ffi.Union {
@@ -12887,10 +14037,24 @@ final class GhosttyStyleColorValue extends ffi.Union {
   external int palette;
 
   external GhosttyColorRgb rgb;
-
-  @ffi.Uint64()
-  external int _padding;
 }
+
+/// Style flags.
+///
+/// A 16-bit set of text attributes, laid out as follows:
+///
+/// | Bits     | Meaning                                             |
+/// |----------|-----------------------------------------------------|
+/// | 0 to 7   | On/off attributes, one GHOSTTY_STYLE_FLAG_* per bit |
+/// | 8 to 10  | Underline style, a GhosttySgrUnderline value        |
+/// | 11 to 15 | Reserved, always zero                               |
+///
+/// Test an attribute with a bitwise AND against its GHOSTTY_STYLE_FLAG_*
+/// mask. Read the underline style with GHOSTTY_STYLE_UNDERLINE().
+///
+/// @ingroup style
+typedef GhosttyStyleFlags = ffi.Uint16;
+typedef DartGhosttyStyleFlags = int;
 
 /// Style identifier type.
 ///
@@ -12906,6 +14070,8 @@ typedef DartGhosttyStyleId = int;
 /// This is not a terminal grid coordinate. It represents an x/y position in the
 /// rendered surface coordinate space, with (0, 0) at the top-left of the
 /// surface.
+///
+/// @ingroup selection
 final class GhosttySurfacePosition extends ffi.Struct {
   /// X position in surface pixels.
   @ffi.Double()
@@ -12934,9 +14100,10 @@ final class GhosttySurfacePosition extends ffi.Struct {
 /// ### On success
 ///
 /// Allocate the pixel buffer with ghostty_alloc() and @p allocator, write
-/// the decoded pixels into it, set all four fields of @p out, and return
-/// true. The library then owns the buffer and frees it with the same
-/// allocator. See GhosttySysImage for the expected pixel layout.
+/// the decoded pixels into it, set `width`, `height`, `data` and
+/// `data_len` in @p out, and return true. The library then owns the
+/// buffer and frees it with the same allocator. See GhosttySysImage for
+/// the expected pixel layout.
 ///
 /// The allocator limits how much memory a single image may use, so
 /// ghostty_alloc() can return NULL for very large images. Treat that as
@@ -12950,7 +14117,8 @@ final class GhosttySurfacePosition extends ffi.Struct {
 /// ### The output struct starts zeroed
 ///
 /// The library sets every field of @p out to zero before it calls the
-/// callback. This has two practical effects:
+/// callback, so any field the callback does not write reads as zero.
+/// This has two practical effects:
 ///
 /// - If the callback returns true but `data` is still NULL, the library
 /// treats the call as a failure.
@@ -12961,8 +14129,19 @@ final class GhosttySurfacePosition extends ffi.Struct {
 ///
 /// Only @p out is zeroed. Memory returned by ghostty_alloc() is not.
 ///
+/// ### The output struct never changes
+///
+/// GhosttySysImage is frozen. If a later version of libghostty-vt needs
+/// more fields, it adds a new callback typedef and a new option key, and
+/// keeps calling this callback with GhosttySysImage forever. A callback
+/// written against this header keeps working with every later version of
+/// the library.
+///
 /// @p data and @p allocator are only valid for the duration of the
 /// callback.
+///
+/// Use @p allocator only through ghostty_alloc() and ghostty_free().
+/// Dereferencing its vtable is not supported.
 ///
 /// @param userdata  The userdata pointer set via GHOSTTY_SYS_OPT_USERDATA
 /// @param allocator The allocator to use for the output pixel buffer
@@ -13036,7 +14215,7 @@ final class GhosttySysImage extends ffi.Struct {
 /// Callback type for logging.
 ///
 /// When installed, internal library log messages are delivered through
-/// this callback instead of being discarded. The embedder is responsible
+/// this callback instead of being discarded. You are responsible
 /// for formatting and routing log output.
 ///
 /// @p scope is the log scope name as UTF-8 bytes (e.g. "osc", "kitty").
@@ -13095,10 +14274,15 @@ enum GhosttySysLogLevel {
 
 /// System option identifiers for ghostty_sys_set().
 enum GhosttySysOption {
+  /// Not a real option. ghostty_sys_set() returns GHOSTTY_INVALID_VALUE for
+  /// it. Its value is 0, so a zeroed or uninitialized variable is never
+  /// mistaken for a real option.
+  GHOSTTY_SYS_OPT_INVALID(0),
+
   /// Set the userdata pointer passed to all sys callbacks.
   ///
   /// Input type: void* (or NULL)
-  GHOSTTY_SYS_OPT_USERDATA(0),
+  GHOSTTY_SYS_OPT_USERDATA(1),
 
   /// Set the PNG decode function.
   ///
@@ -13107,7 +14291,7 @@ enum GhosttySysOption {
   /// unsupported and PNG image data will be rejected.
   ///
   /// Input type: GhosttySysDecodePngFn (function pointer, or NULL)
-  GHOSTTY_SYS_OPT_DECODE_PNG(1),
+  GHOSTTY_SYS_OPT_DECODE_PNG(2),
 
   /// Set the log callback.
   ///
@@ -13125,7 +14309,7 @@ enum GhosttySysOption {
   /// never reach the callback.
   ///
   /// Input type: GhosttySysLogFn (function pointer, or NULL)
-  GHOSTTY_SYS_OPT_LOG(2),
+  GHOSTTY_SYS_OPT_LOG(3),
 
   /// Override the secure random source.
   ///
@@ -13138,17 +14322,18 @@ enum GhosttySysOption {
   /// cleared (NULL value), the platform default is restored.
   ///
   /// Input type: GhosttySysRandomSecureFn (function pointer, or NULL)
-  GHOSTTY_SYS_OPT_RANDOM_SECURE(3),
+  GHOSTTY_SYS_OPT_RANDOM_SECURE(4),
   GHOSTTY_SYS_OPT_MAX_VALUE(2147483647);
 
   final int value;
   const GhosttySysOption(this.value);
 
   static GhosttySysOption fromValue(int value) => switch (value) {
-    0 => GHOSTTY_SYS_OPT_USERDATA,
-    1 => GHOSTTY_SYS_OPT_DECODE_PNG,
-    2 => GHOSTTY_SYS_OPT_LOG,
-    3 => GHOSTTY_SYS_OPT_RANDOM_SECURE,
+    0 => GHOSTTY_SYS_OPT_INVALID,
+    1 => GHOSTTY_SYS_OPT_USERDATA,
+    2 => GHOSTTY_SYS_OPT_DECODE_PNG,
+    3 => GHOSTTY_SYS_OPT_LOG,
+    4 => GHOSTTY_SYS_OPT_RANDOM_SECURE,
     2147483647 => GHOSTTY_SYS_OPT_MAX_VALUE,
     _ => throw ArgumentError('Unknown value for GhosttySysOption: $value'),
   };
@@ -13192,7 +14377,7 @@ typedef GhosttyTerminal = ffi.Pointer<GhosttyTerminalImpl>;
 /// @param terminal The terminal handle
 /// @param userdata The userdata pointer set via GHOSTTY_TERMINAL_OPT_USERDATA
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalBellFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalBellFnFunction>>;
 typedef GhosttyTerminalBellFnFunction =
@@ -13277,9 +14462,9 @@ enum GhosttyTerminalBoundary {
 ///
 /// Called synchronously when the running program requests clipboard contents
 /// via OSC 52 with a "?" payload or a Kitty clipboard (OSC 5522) read.
-/// Answering lets the program read the user's clipboard, so the embedder is
+/// Answering lets the program read the clipboard of the person using your terminal, so you are
 /// expected to mediate consent. Because the read is synchronous, an embedder
-/// that needs to ask the user must block (for example by running a modal
+/// that needs to ask them must block (for example by running a modal
 /// prompt) until it has an answer; the VT stream waits until the callback
 /// returns.
 ///
@@ -13303,7 +14488,7 @@ enum GhosttyTerminalBoundary {
 /// @param userdata The userdata pointer set via GHOSTTY_TERMINAL_OPT_USERDATA
 /// @param read Borrowed clipboard read request
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalClipboardReadFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalClipboardReadFnFunction>>;
 typedef GhosttyTerminalClipboardReadFnFunction =
@@ -13321,7 +14506,7 @@ typedef DartGhosttyTerminalClipboardReadFnFunction =
 
 /// Callback function type for clipboard_write.
 ///
-/// The embedder may ask for permission to write or perform the write
+/// You may ask for permission to write or perform the write
 /// async, but the callback itself is synchronous and the reply function
 /// must be called during the lifetime of this function. While this callback
 /// is active the VT stream is paused.
@@ -13332,7 +14517,7 @@ typedef DartGhosttyTerminalClipboardReadFnFunction =
 /// The request may carry an optional program name requesting the write
 /// and the state of prior permission granted. If `can_remember` is set
 /// the response may set the `remember` flag and future requests from this
-/// same program will be "granted" and the embedder can skip permission
+/// same program will be "granted" and you can skip permission
 /// requests.
 ///
 /// Clipboard read requests (OSC 52 "?" and OSC 5522 reads) are delivered
@@ -13342,7 +14527,7 @@ typedef DartGhosttyTerminalClipboardReadFnFunction =
 /// @param userdata The userdata pointer set via GHOSTTY_TERMINAL_OPT_USERDATA
 /// @param write Borrowed atomic clipboard write request
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalClipboardWriteFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalClipboardWriteFnFunction>>;
 typedef GhosttyTerminalClipboardWriteFnFunction =
@@ -13364,12 +14549,17 @@ typedef DartGhosttyTerminalClipboardWriteFnFunction =
 /// query. Return true and fill *out_scheme with the current color scheme,
 /// or return false to silently ignore the query.
 ///
+/// The library sets *out_scheme to GHOSTTY_COLOR_SCHEME_LIGHT (zero)
+/// before the call, so returning true without writing it reports light.
+/// If the callback writes a value that isn't a GhosttyColorScheme, the
+/// library ignores the query, the same as if the callback returned false.
+///
 /// @param terminal The terminal handle
 /// @param userdata The userdata pointer set via GHOSTTY_TERMINAL_OPT_USERDATA
 /// @param[out] out_scheme Pointer to store the current color scheme
 /// @return true if the color scheme was filled, false to ignore the query
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalColorSchemeFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalColorSchemeFnFunction>>;
 typedef GhosttyTerminalColorSchemeFnFunction =
@@ -13436,38 +14626,6 @@ enum GhosttyTerminalCompressionResult {
           'Unknown value for GhosttyTerminalCompressionResult: $value',
         ),
       };
-}
-
-/// Visual style of the terminal cursor.
-///
-/// @ingroup terminal
-enum GhosttyTerminalCursorStyle {
-  /// Bar cursor (DECSCUSR 5, 6).
-  GHOSTTY_TERMINAL_CURSOR_STYLE_BAR(0),
-
-  /// Block cursor (DECSCUSR 1, 2).
-  GHOSTTY_TERMINAL_CURSOR_STYLE_BLOCK(1),
-
-  /// Underline cursor (DECSCUSR 3, 4).
-  GHOSTTY_TERMINAL_CURSOR_STYLE_UNDERLINE(2),
-
-  /// Hollow block cursor.
-  GHOSTTY_TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW(3),
-  GHOSTTY_TERMINAL_CURSOR_STYLE_MAX_VALUE(2147483647);
-
-  final int value;
-  const GhosttyTerminalCursorStyle(this.value);
-
-  static GhosttyTerminalCursorStyle fromValue(int value) => switch (value) {
-    0 => GHOSTTY_TERMINAL_CURSOR_STYLE_BAR,
-    1 => GHOSTTY_TERMINAL_CURSOR_STYLE_BLOCK,
-    2 => GHOSTTY_TERMINAL_CURSOR_STYLE_UNDERLINE,
-    3 => GHOSTTY_TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW,
-    2147483647 => GHOSTTY_TERMINAL_CURSOR_STYLE_MAX_VALUE,
-    _ => throw ArgumentError(
-      'Unknown value for GhosttyTerminalCursorStyle: $value',
-    ),
-  };
 }
 
 /// Terminal data types.
@@ -13538,10 +14696,12 @@ enum GhosttyTerminalData {
 
   /// The current SGR style of the cursor.
   ///
-  /// This is the style that will be applied to newly printed characters.
+  /// This is the style that will be applied to newly printed characters, such
+  /// as bold or a foreground color. It isn't the shape of the cursor. For that,
+  /// see GhosttyCursorStyle.
   ///
   /// Output type: GhosttyStyle *
-  GHOSTTY_TERMINAL_DATA_CURSOR_STYLE(10),
+  GHOSTTY_TERMINAL_DATA_CURSOR_SGR_STYLE(10),
 
   /// Whether any mouse tracking mode is active.
   ///
@@ -13649,7 +14809,8 @@ enum GhosttyTerminalData {
   /// The Kitty image storage limit in bytes for the active screen.
   ///
   /// A value of zero means the Kitty graphics protocol is disabled.
-  /// Returns GHOSTTY_NO_VALUE when Kitty graphics are disabled at build time.
+  /// ghostty_terminal_get() returns GHOSTTY_UNSUPPORTED for this data when
+  /// Kitty graphics are disabled at build time.
   ///
   /// Output type: uint64_t *
   GHOSTTY_TERMINAL_DATA_KITTY_IMAGE_STORAGE_LIMIT(26),
@@ -13657,7 +14818,8 @@ enum GhosttyTerminalData {
   /// Whether the file medium is enabled for Kitty image loading on the
   /// active screen.
   ///
-  /// Returns GHOSTTY_NO_VALUE when Kitty graphics are disabled at build time.
+  /// ghostty_terminal_get() returns GHOSTTY_UNSUPPORTED for this data when
+  /// Kitty graphics are disabled at build time.
   ///
   /// Output type: bool *
   GHOSTTY_TERMINAL_DATA_KITTY_IMAGE_MEDIUM_FILE(27),
@@ -13666,7 +14828,8 @@ enum GhosttyTerminalData {
   /// medium on the active screen. The string is empty when the medium is
   /// disabled.
   ///
-  /// Returns GHOSTTY_NO_VALUE when Kitty graphics are disabled at build time.
+  /// ghostty_terminal_get() returns GHOSTTY_UNSUPPORTED for this data when
+  /// Kitty graphics are disabled at build time.
   ///
   /// Output type: GhosttyString *
   GHOSTTY_TERMINAL_DATA_KITTY_IMAGE_MEDIUM_TEMP_FILE(28),
@@ -13674,7 +14837,8 @@ enum GhosttyTerminalData {
   /// Whether the shared memory medium is enabled for Kitty image loading
   /// on the active screen.
   ///
-  /// Returns GHOSTTY_NO_VALUE when Kitty graphics are disabled at build time.
+  /// ghostty_terminal_get() returns GHOSTTY_UNSUPPORTED for this data when
+  /// Kitty graphics are disabled at build time.
   ///
   /// Output type: bool *
   GHOSTTY_TERMINAL_DATA_KITTY_IMAGE_MEDIUM_SHARED_MEM(29),
@@ -13685,7 +14849,8 @@ enum GhosttyTerminalData {
   /// until the next mutating terminal call (e.g. ghostty_terminal_vt_write()
   /// or ghostty_terminal_reset()).
   ///
-  /// Returns GHOSTTY_NO_VALUE when Kitty graphics are disabled at build time.
+  /// ghostty_terminal_get() returns GHOSTTY_UNSUPPORTED for this data when
+  /// Kitty graphics are disabled at build time.
   ///
   /// Output type: GhosttyKittyGraphics *
   GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS(30),
@@ -13693,7 +14858,7 @@ enum GhosttyTerminalData {
   /// The active screen's current selection.
   ///
   /// On success, writes an untracked snapshot of the terminal-owned selection
-  /// to the caller-provided GhosttySelection. The GhosttySelection struct is
+  /// to your GhosttySelection. The GhosttySelection struct is
   /// caller-owned and may be kept, but the grid references inside it are
   /// untracked borrowed references into the active screen. They are only valid
   /// until the next mutating terminal call, such as ghostty_terminal_set(),
@@ -13756,7 +14921,7 @@ enum GhosttyTerminalData {
 
   /// Get the current value of a terminal mode.
   ///
-  /// The caller must initialize the `mode` field. On success, the `value` field
+  /// You must initialize the `mode` field. On success, the `value` field
   /// is updated with the current value. A NULL pointer or unknown mode returns
   /// GHOSTTY_INVALID_VALUE.
   ///
@@ -13827,7 +14992,7 @@ enum GhosttyTerminalData {
     7 => GHOSTTY_TERMINAL_DATA_CURSOR_VISIBLE,
     8 => GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS,
     9 => GHOSTTY_TERMINAL_DATA_SCROLLBAR,
-    10 => GHOSTTY_TERMINAL_DATA_CURSOR_STYLE,
+    10 => GHOSTTY_TERMINAL_DATA_CURSOR_SGR_STYLE,
     11 => GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING,
     12 => GHOSTTY_TERMINAL_DATA_TITLE,
     13 => GHOSTTY_TERMINAL_DATA_PWD,
@@ -13867,16 +15032,16 @@ enum GhosttyTerminalData {
 
 /// A request to show a desktop notification.
 ///
-/// This is a sized struct. The callback must only access fields present in the
-/// size reported by `size`. Both strings are borrowed and valid only for the
-/// duration of the callback.
+/// Both strings are borrowed and only valid until the callback returns.
+/// Copy them if you need them later.
 ///
-/// @ingroup terminal
+/// This struct has a frozen layout and will never gain fields. It is 32 bytes
+/// on 64-bit targets and 16 bytes on wasm32. If a later version of
+/// libghostty-vt has more to report, it will add a new option with a new
+/// struct, and this callback will keep receiving this struct unchanged.
+///
+/// @ingroup effects
 final class GhosttyTerminalDesktopNotification extends ffi.Struct {
-  /// Size of this struct in bytes.
-  @ffi.Size()
-  external int size;
-
   /// Notification title, or an empty string when the protocol omits it.
   external GhosttyString title;
 
@@ -13892,7 +15057,7 @@ final class GhosttyTerminalDesktopNotification extends ffi.Struct {
 /// @param userdata The userdata pointer set via GHOSTTY_TERMINAL_OPT_USERDATA
 /// @param notification Borrowed desktop notification request
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalDesktopNotificationFn =
     ffi.Pointer<
       ffi.NativeFunction<GhosttyTerminalDesktopNotificationFnFunction>
@@ -13914,17 +15079,42 @@ typedef DartGhosttyTerminalDesktopNotificationFnFunction =
 ///
 /// Called when the terminal receives a device attributes query (CSI c,
 /// CSI > c, or CSI = c). Return true and fill *out_attrs with the
-/// response data, or return false to silently ignore the query.
+/// response data, or return false to answer with the library's default
+/// attributes, which GHOSTTY_TERMINAL_OPT_DEVICE_ATTRIBUTES describes.
 ///
 /// The terminal uses whichever sub-struct (primary, secondary, tertiary)
 /// matches the request type, but all three should be filled for simplicity.
 ///
+/// The library zeroes *out_attrs before the call, so you only need to set
+/// the fields you want to report. Every field you leave alone is reported
+/// as zero. This callback reports a VT220 with color and clipboard
+/// support, and leaves the tertiary unit ID at zero:
+///
+/// @code
+/// static bool on_device_attributes(GhosttyTerminal terminal,
+/// void* userdata,
+/// GhosttyDeviceAttributes* out_attrs) {
+/// out_attrs->primary.conformance_level = GHOSTTY_DA_CONFORMANCE_VT220;
+/// out_attrs->primary.features[0] = GHOSTTY_DA_FEATURE_ANSI_COLOR;
+/// out_attrs->primary.features[1] = GHOSTTY_DA_FEATURE_CLIPBOARD;
+/// out_attrs->primary.num_features = 2;
+/// out_attrs->secondary.device_type = GHOSTTY_DA_DEVICE_TYPE_VT220;
+/// return true;
+/// }
+/// @endcode
+///
+/// GhosttyDeviceAttributes is frozen. If a later version of libghostty-vt
+/// needs more fields, it adds a new callback typedef and a new option
+/// key, and keeps calling this callback with GhosttyDeviceAttributes
+/// forever. A callback written against this header keeps working with
+/// every later version of the library.
+///
 /// @param terminal The terminal handle
 /// @param userdata The userdata pointer set via GHOSTTY_TERMINAL_OPT_USERDATA
 /// @param[out] out_attrs Pointer to store the device attributes response
-/// @return true if attributes were filled, false to ignore the query
+/// @return true if attributes were filled, false to use the defaults
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalDeviceAttributesFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalDeviceAttributesFnFunction>>;
 typedef GhosttyTerminalDeviceAttributesFnFunction =
@@ -13951,7 +15141,7 @@ typedef DartGhosttyTerminalDeviceAttributesFnFunction =
 /// @param userdata The userdata pointer set via GHOSTTY_TERMINAL_OPT_USERDATA
 /// @return The response bytes to write back to the pty
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalEnquiryFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalEnquiryFnFunction>>;
 typedef GhosttyTerminalEnquiryFnFunction =
@@ -13965,46 +15155,22 @@ final class GhosttyTerminalImpl extends ffi.Opaque {}
 /// Memory held by a terminal.
 ///
 /// Read with ghostty_terminal_get() and
-/// `GHOSTTY_TERMINAL_DATA_MEMORY_USAGE`. This helps applications that host
-/// many terminals stay within a memory budget, for example by compressing
-/// or closing the terminals that hold the most memory first.
+/// `GHOSTTY_TERMINAL_DATA_MEMORY_USAGE`.
 ///
-/// Most of a terminal's memory goes to its screen contents and scrollback,
-/// which are stored in fixed-size blocks called pages. Resident bytes are
-/// the physical memory pages use right now, and are the figure to budget
-/// against. Virtual bytes are the address space reserved for pages.
-/// Compressing scrollback lowers the resident figure but not the virtual
-/// one, because each page's space stays reserved for decompression.
-///
-/// This is a sized struct. Set `size` before the call, most easily with
-/// GHOSTTY_INIT_SIZED(). Later versions of libghostty-vt may add fields to
-/// the end of this struct, and the size tells the library which version
-/// your program was compiled against. This lets older programs keep working
-/// with newer versions of the library.
+/// This is a sized struct. Initialize it with GHOSTTY_INIT_SIZED() before
+/// passing it to ghostty_terminal_get(). See @ref sized-structs.
 ///
 /// Each screen has its own set of fields, named with a `primary_` or
-/// `alternate_` prefix. The primary screen holds shell output and all of
-/// the scrollback. The alternate screen is used by full-screen programs
-/// such as text editors, and its fields are all zero until a program first
-/// switches to it. Add the two sets together for the terminal's total.
+/// `alternate_` prefix. Add the two sets together for the terminal's total.
+/// The alternate fields are all zero until a program first switches to that
+/// screen.
 ///
-/// Everything the terminal displays is stored inside pages, including
-/// colors, styles and hyperlinks, so those are already part of the page
-/// figures. Images are stored separately and have their own fields. Small
-/// structures outside of pages, such as the window title and internal
-/// bookkeeping, are not counted. They are small next to the pages once a
-/// terminal has any scrollback.
-///
-/// On macOS, the operating system takes back memory freed by compression
-/// lazily, when something else needs it. Until then, the memory use the
-/// system reports for your process (its RSS) can be higher than the
-/// resident figures here.
-///
-/// @snippet c-vt-compression/src/main.c memory-usage
+/// See @ref guide-scrollback-memory for what these figures cover and which one
+/// to budget against.
 ///
 /// @ingroup terminal
 final class GhosttyTerminalMemoryUsage extends ffi.Struct {
-  /// Size of this struct in bytes. Set by the caller.
+  /// Size of this struct in bytes. Set by you.
   @ffi.Size()
   external int size;
 
@@ -14137,10 +15303,15 @@ final class GhosttyTerminalModeConfig extends ffi.Struct {
 ///
 /// @ingroup terminal
 enum GhosttyTerminalOption {
-  /// Opaque userdata pointer passed to all callbacks.
+  /// Not a real option. ghostty_terminal_set() returns GHOSTTY_INVALID_VALUE
+  /// for it. Its value is 0, so a zeroed or uninitialized variable is never
+  /// mistaken for a real option.
+  GHOSTTY_TERMINAL_OPT_INVALID(0),
+
+  /// Opaque userdata pointer passed to all callbacks. NULL by default.
   ///
   /// Input type: void*
-  GHOSTTY_TERMINAL_OPT_USERDATA(0),
+  GHOSTTY_TERMINAL_OPT_USERDATA(1),
 
   /// Callback invoked when the terminal needs to write data back
   /// to the pty (e.g. in response to a DECRQM query, device status
@@ -14148,38 +15319,38 @@ enum GhosttyTerminalOption {
   /// sequences.
   ///
   /// Input type: GhosttyTerminalWritePtyFn
-  GHOSTTY_TERMINAL_OPT_WRITE_PTY(1),
+  GHOSTTY_TERMINAL_OPT_WRITE_PTY(2),
 
   /// Callback invoked when the terminal receives a BEL character
   /// (0x07). Set to NULL to ignore bell events.
   ///
   /// Input type: GhosttyTerminalBellFn
-  GHOSTTY_TERMINAL_OPT_BELL(2),
+  GHOSTTY_TERMINAL_OPT_BELL(3),
 
   /// Callback invoked when the terminal receives an ENQ character
   /// (0x05). Set to NULL to send no response.
   ///
   /// Input type: GhosttyTerminalEnquiryFn
-  GHOSTTY_TERMINAL_OPT_ENQUIRY(3),
+  GHOSTTY_TERMINAL_OPT_ENQUIRY(4),
 
   /// Callback invoked when the terminal receives an XTVERSION query
   /// (CSI > q). Set to NULL to report the default "libghostty" string.
   ///
   /// Input type: GhosttyTerminalXtversionFn
-  GHOSTTY_TERMINAL_OPT_XTVERSION(4),
+  GHOSTTY_TERMINAL_OPT_XTVERSION(5),
 
   /// Callback invoked when the terminal title changes via escape
   /// sequences (e.g. OSC 0 or OSC 2). Set to NULL to ignore title
   /// change events.
   ///
   /// Input type: GhosttyTerminalTitleChangedFn
-  GHOSTTY_TERMINAL_OPT_TITLE_CHANGED(5),
+  GHOSTTY_TERMINAL_OPT_TITLE_CHANGED(6),
 
   /// Callback invoked in response to XTWINOPS size queries
   /// (CSI 14/16/18/19 t). Set to NULL to silently ignore size queries.
   ///
   /// Input type: GhosttyTerminalSizeFn
-  GHOSTTY_TERMINAL_OPT_SIZE(6),
+  GHOSTTY_TERMINAL_OPT_SIZE(7),
 
   /// Callback invoked in response to a color scheme device status
   /// report query (CSI ? 996 n). Return true and fill the out pointer
@@ -14187,15 +15358,19 @@ enum GhosttyTerminalOption {
   /// Set to NULL to ignore color scheme queries.
   ///
   /// Input type: GhosttyTerminalColorSchemeFn
-  GHOSTTY_TERMINAL_OPT_COLOR_SCHEME(7),
+  GHOSTTY_TERMINAL_OPT_COLOR_SCHEME(8),
 
   /// Callback invoked in response to a device attributes query
   /// (CSI c, CSI > c, or CSI = c). Return true and fill the out
-  /// pointer with response data, or return false to silently ignore.
-  /// Set to NULL to ignore device attributes queries.
+  /// pointer with response data, or return false to answer with the
+  /// library's default attributes.
+  ///
+  /// Set to NULL to answer with the library's default attributes (a VT220
+  /// with ANSI color). The default replies are CSI ? 62 ; 22 c to CSI c,
+  /// CSI > 1 ; 0 ; 0 c to CSI > c, and DCS ! | 00000000 ST to CSI = c.
   ///
   /// Input type: GhosttyTerminalDeviceAttributesFn
-  GHOSTTY_TERMINAL_OPT_DEVICE_ATTRIBUTES(8),
+  GHOSTTY_TERMINAL_OPT_DEVICE_ATTRIBUTES(9),
 
   /// Set the terminal title manually.
   ///
@@ -14203,7 +15378,7 @@ enum GhosttyTerminalOption {
   /// clears the title (equivalent to setting an empty string).
   ///
   /// Input type: GhosttyString*
-  GHOSTTY_TERMINAL_OPT_TITLE(9),
+  GHOSTTY_TERMINAL_OPT_TITLE(10),
 
   /// Set the terminal working directory manually.
   ///
@@ -14211,28 +15386,28 @@ enum GhosttyTerminalOption {
   /// clears the pwd (equivalent to setting an empty string).
   ///
   /// Input type: GhosttyString*
-  GHOSTTY_TERMINAL_OPT_PWD(10),
+  GHOSTTY_TERMINAL_OPT_PWD(11),
 
   /// Set the default foreground color.
   ///
   /// A NULL value pointer clears the default (unset).
   ///
   /// Input type: GhosttyColorRgb*
-  GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND(11),
+  GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND(12),
 
   /// Set the default background color.
   ///
   /// A NULL value pointer clears the default (unset).
   ///
   /// Input type: GhosttyColorRgb*
-  GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND(12),
+  GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND(13),
 
   /// Set the default cursor color.
   ///
   /// A NULL value pointer clears the default (unset).
   ///
   /// Input type: GhosttyColorRgb*
-  GHOSTTY_TERMINAL_OPT_COLOR_CURSOR(13),
+  GHOSTTY_TERMINAL_OPT_COLOR_CURSOR(14),
 
   /// Set the default 256-color palette.
   ///
@@ -14240,43 +15415,48 @@ enum GhosttyTerminalOption {
   /// A NULL value pointer resets to the built-in default palette.
   ///
   /// Input type: GhosttyColorRgb[256]*
-  GHOSTTY_TERMINAL_OPT_COLOR_PALETTE(14),
+  GHOSTTY_TERMINAL_OPT_COLOR_PALETTE(15),
 
   /// Set the Kitty image storage limit in bytes.
   ///
   /// Applied to all initialized screens (primary and alternate).
   /// A value of zero disables the Kitty graphics protocol entirely,
-  /// deleting all stored images and placements. A NULL value pointer
-  /// is equivalent to zero (disables). Has no effect when Kitty graphics
-  /// are disabled at build time.
+  /// deleting all stored images and placements. The default is 10 MB
+  /// (10,000,000 bytes), and a NULL value pointer restores it. Values too
+  /// large for the platform's address space are treated as the largest
+  /// possible limit. ghostty_terminal_set() returns GHOSTTY_UNSUPPORTED
+  /// for this option when Kitty graphics are disabled at build time.
   ///
   /// Input type: uint64_t*
-  GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT(15),
+  GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT(16),
 
   /// Enable or disable Kitty image loading via the file medium.
   ///
-  /// A NULL value pointer is a no-op. Has no effect when Kitty graphics
-  /// are disabled at build time.
+  /// Disabled by default, and a NULL value pointer disables it again.
+  /// ghostty_terminal_set() returns GHOSTTY_UNSUPPORTED for this option
+  /// when Kitty graphics are disabled at build time.
   ///
   /// Input type: bool*
-  GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_FILE(16),
+  GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_FILE(17),
 
   /// Enable Kitty image loading via the temporary file medium, restricted to
   /// the provided directory. The string data is copied into the terminal.
   ///
-  /// A NULL value pointer disables the temporary file medium. Has no effect
+  /// Disabled by default, and a NULL value pointer disables it again.
+  /// ghostty_terminal_set() returns GHOSTTY_UNSUPPORTED for this option
   /// when Kitty graphics are disabled at build time.
   ///
   /// Input type: GhosttyString*
-  GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_TEMP_FILE(17),
+  GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_TEMP_FILE(18),
 
   /// Enable or disable Kitty image loading via the shared memory medium.
   ///
-  /// A NULL value pointer is a no-op. Has no effect when Kitty graphics
-  /// are disabled at build time.
+  /// Disabled by default, and a NULL value pointer disables it again.
+  /// ghostty_terminal_set() returns GHOSTTY_UNSUPPORTED for this option
+  /// when Kitty graphics are disabled at build time.
   ///
   /// Input type: bool*
-  GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM(18),
+  GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM(19),
 
   /// Set the maximum bytes the APC handler will buffer for all protocols.
   /// This prevents malicious input from causing unbounded memory allocation.
@@ -14284,14 +15464,14 @@ enum GhosttyTerminalOption {
   /// defaults.
   ///
   /// Input type: size_t*
-  GHOSTTY_TERMINAL_OPT_APC_MAX_BYTES(19),
+  GHOSTTY_TERMINAL_OPT_APC_MAX_BYTES(20),
 
   /// Set the maximum bytes the APC handler will buffer for Kitty graphics
   /// protocol data. A NULL value pointer removes the override, reverting
   /// to the built-in default.
   ///
   /// Input type: size_t*
-  GHOSTTY_TERMINAL_OPT_APC_MAX_BYTES_KITTY(20),
+  GHOSTTY_TERMINAL_OPT_APC_MAX_BYTES_KITTY(21),
 
   /// Set the active screen selection.
   ///
@@ -14304,14 +15484,14 @@ enum GhosttyTerminalOption {
   /// Passing NULL clears the active screen selection.
   ///
   /// Input type: GhosttySelection*
-  GHOSTTY_TERMINAL_OPT_SELECTION(21),
+  GHOSTTY_TERMINAL_OPT_SELECTION(22),
 
   /// Set the default cursor style used by DECSCUSR reset (CSI 0 q).
   ///
   /// A NULL value pointer resets to the built-in default block cursor.
   ///
-  /// Input type: GhosttyTerminalCursorStyle*
-  GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE(22),
+  /// Input type: GhosttyCursorStyle*
+  GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE(23),
 
   /// Set whether the default cursor should blink when reset by DECSCUSR
   /// (CSI 0 q).
@@ -14319,23 +15499,27 @@ enum GhosttyTerminalOption {
   /// A NULL value pointer resets to the built-in default of not blinking.
   ///
   /// Input type: bool*
-  GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK(23),
+  GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK(24),
 
   /// Enable or disable Glyph Protocol APC handling.
   ///
   /// When disabled, Glyph Protocol APC sequences are ignored and no
   /// support/query/register/clear responses are emitted. Disabling also clears
-  /// the terminal session's glyph glossary. A NULL value pointer is a no-op.
+  /// the terminal session's glyph glossary.
+  ///
+  /// Disabled by default, and a NULL value pointer disables it again. An
+  /// application opts in because registered glyphs change what the terminal
+  /// draws.
   ///
   /// Input type: bool*
-  GHOSTTY_TERMINAL_OPT_GLYPH_PROTOCOL(24),
+  GHOSTTY_TERMINAL_OPT_GLYPH_PROTOCOL(25),
 
   /// Callback invoked when the terminal pwd changes via escape
   /// sequences (OSC 7, OSC 9, or OSC 1337 CurrentDir). Set to NULL
   /// to ignore pwd change events.
   ///
   /// Input type: GhosttyTerminalPwdChangedFn
-  GHOSTTY_TERMINAL_OPT_PWD_CHANGED(25),
+  GHOSTTY_TERMINAL_OPT_PWD_CHANGED(26),
 
   /// Callback invoked when the running program performs a clipboard write.
   /// OSC 52, iTerm2 OSC 1337 Copy, and Kitty clipboard (OSC 5522) writes
@@ -14345,7 +15529,7 @@ enum GhosttyTerminalOption {
   /// GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ instead.
   ///
   /// Input type: GhosttyTerminalClipboardWriteFn
-  GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE(26),
+  GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE(27),
 
   /// Set the maximum scrollback allocation in bytes.
   ///
@@ -14362,10 +15546,23 @@ enum GhosttyTerminalOption {
   ///
   /// Lowering the limit immediately removes eligible complete historical
   /// pages. A value of zero disables scrollback and erases retained history.
-  /// A NULL value pointer removes the byte limit.
+  ///
+  /// The default is 10,000 bytes. Because history is kept in whole pages,
+  /// this is rounded up to one page in practice. Pass SIZE_MAX for no byte
+  /// limit, or NULL to restore the default:
+  ///
+  /// @code{.c}
+  /// size_t unlimited = SIZE_MAX;
+  /// ghostty_terminal_set(terminal,
+  /// GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &unlimited);
+  ///
+  /// // Back to the default of 10,000 bytes.
+  /// ghostty_terminal_set(terminal,
+  /// GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, NULL);
+  /// @endcode
   ///
   /// Input type: size_t*
-  GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES(27),
+  GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES(28),
 
   /// Set the maximum number of physical lines retained in scrollback.
   ///
@@ -14384,23 +15581,26 @@ enum GhosttyTerminalOption {
   /// a narrower terminal viewport). So, they are useful together.
   ///
   /// Lowering the limit immediately removes eligible complete historical
-  /// pages. A NULL value pointer removes the line limit.
+  /// pages.
+  ///
+  /// There is no line limit by default. Pass SIZE_MAX or NULL to remove a
+  /// line limit you set earlier.
   ///
   /// Input type: size_t*
-  GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES(28),
+  GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES(29),
 
   /// Callback invoked when the running program requests a desktop
   /// notification via OSC 9 or OSC 777. Set to NULL to ignore desktop
   /// notification requests.
   ///
   /// Input type: GhosttyTerminalDesktopNotificationFn
-  GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION(29),
+  GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION(30),
 
   /// Callback invoked when the running program reports progress via OSC 9;4.
   /// Set to NULL to ignore progress reports.
   ///
   /// Input type: GhosttyTerminalProgressReportFn
-  GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT(30),
+  GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT(31),
 
   /// Set the maximum number of replay-safe VT continuation bytes retained.
   ///
@@ -14418,7 +15618,7 @@ enum GhosttyTerminalOption {
   /// later write reaches the ground state or contains a fresh replay start.
   ///
   /// Input type: size_t*
-  GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES(31),
+  GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES(32),
 
   /// Enable window title reports in response to CSI 21 t.
   ///
@@ -14428,7 +15628,7 @@ enum GhosttyTerminalOption {
   /// disables title reporting.
   ///
   /// Input type: bool*
-  GHOSTTY_TERMINAL_OPT_TITLE_REPORT(32),
+  GHOSTTY_TERMINAL_OPT_TITLE_REPORT(33),
 
   /// Set the reset default for a terminal mode.
   ///
@@ -14441,7 +15641,7 @@ enum GhosttyTerminalOption {
   /// GHOSTTY_INVALID_VALUE.
   ///
   /// Input type: GhosttyTerminalModeConfig*
-  GHOSTTY_TERMINAL_OPT_MODE_DEFAULT(33),
+  GHOSTTY_TERMINAL_OPT_MODE_DEFAULT(34),
 
   /// Set the current value of a terminal mode.
   ///
@@ -14449,17 +15649,17 @@ enum GhosttyTerminalOption {
   /// A NULL value pointer or unknown mode returns GHOSTTY_INVALID_VALUE.
   ///
   /// Input type: GhosttyTerminalModeConfig*
-  GHOSTTY_TERMINAL_OPT_MODE(34),
+  GHOSTTY_TERMINAL_OPT_MODE(35),
 
   /// Callback for escape sequences that libghostty-vt does not implement.
   /// Set to NULL to stop receiving them.
   ///
   /// GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES must also be set, or the
-  /// callback is never called. See the Unsupported Sequences section of the
-  /// terminal documentation for an example.
+  /// callback is never called. See @ref guide-custom-sequences-unknown for
+  /// an example.
   ///
   /// Input type: GhosttyTerminalUnknownSequenceFn
-  GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE(35),
+  GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE(36),
 
   /// The most bytes of each unsupported sequence to keep and pass to the
   /// GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE callback. The same limit applies
@@ -14478,7 +15678,7 @@ enum GhosttyTerminalOption {
   /// sequences are always kept in allocated memory.
   ///
   /// Input type: size_t*
-  GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES(36),
+  GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES(37),
 
   /// Set the name of the terminfo entry this terminal runs as, reported
   /// in response to an XTGETTCAP query for "TN" (e.g. "xterm-256color").
@@ -14492,7 +15692,7 @@ enum GhosttyTerminalOption {
   /// libghostty is advertising itself as.
   ///
   /// Input type: GhosttyString*
-  GHOSTTY_TERMINAL_OPT_TERMINFO_NAME(37),
+  GHOSTTY_TERMINAL_OPT_TERMINFO_NAME(38),
 
   /// Callback invoked when the running program requests clipboard contents
   /// via OSC 52 with a "?" payload or a Kitty clipboard (OSC 5522) read. The
@@ -14501,7 +15701,7 @@ enum GhosttyTerminalOption {
   /// OSC 5522 reads with EPERM.
   ///
   /// Input type: GhosttyTerminalClipboardReadFn
-  GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ(38),
+  GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ(39),
 
   /// Set the maximum total decoded bytes a single Kitty clipboard protocol
   /// (OSC 5522) write transaction may accumulate. The limit is captured
@@ -14522,7 +15722,7 @@ enum GhosttyTerminalOption {
   /// maximum length of an escape sequence instead.
   ///
   /// Input type: size_t*
-  GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE_MAX_BYTES(39),
+  GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE_MAX_BYTES(40),
 
   /// Set whether a resize may pull rows out of scrollback back into the
   /// active area.
@@ -14545,30 +15745,30 @@ enum GhosttyTerminalOption {
   /// A NULL value pointer resets to the built-in default of true.
   ///
   /// Input type: bool*
-  GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK(40),
+  GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK(41),
 
   /// Callback invoked when the running program asks the terminal to
   /// stop updating the screen and when it allows updates again. Today
   /// this is driven by synchronized output (mode 2026). Set to NULL to
   /// ignore these events.
   ///
-  /// See GhosttyTerminalRenderHoldFn for how to use this in a renderer.
+  /// See @ref guide-rendering-holds for how to use this in a renderer.
   ///
   /// Input type: GhosttyTerminalRenderHoldFn
-  GHOSTTY_TERMINAL_OPT_RENDER_HOLD(41),
+  GHOSTTY_TERMINAL_OPT_RENDER_HOLD(42),
 
   /// Callback invoked when the shell reports a step of a command: a prompt
   /// starts, input starts, output starts, or the command ends. Set to NULL
   /// to ignore these events.
   ///
   /// Input type: GhosttyTerminalSemanticPromptFn
-  GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT(42),
+  GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT(43),
 
   /// Callback invoked after the running program performs a full reset
   /// (RIS, ESC c). Set to NULL to ignore resets.
   ///
   /// Input type: GhosttyTerminalResetFn
-  GHOSTTY_TERMINAL_OPT_RESET(43),
+  GHOSTTY_TERMINAL_OPT_RESET(44),
 
   /// Enable checksum reports in response to DECRQCRA (CSI Pi ; Pg ; Pt ; Pl ;
   /// Pb ; Pr * y).
@@ -14582,7 +15782,7 @@ enum GhosttyTerminalOption {
   /// checksum is calculated, is ignored as well.
   ///
   /// Input type: bool*
-  GHOSTTY_TERMINAL_OPT_XT_CHECKSUM_REPORT(44),
+  GHOSTTY_TERMINAL_OPT_XT_CHECKSUM_REPORT(45),
 
   /// Set how the DECRQCRA checksum is calculated after a reset (RIS or DECSTR).
   /// This also changes the current calculation.
@@ -14601,7 +15801,7 @@ enum GhosttyTerminalOption {
   /// Values above 31 return GHOSTTY_INVALID_VALUE.
   ///
   /// Input type: uint8_t*
-  GHOSTTY_TERMINAL_OPT_XT_CHECKSUM_EXTENSION(45),
+  GHOSTTY_TERMINAL_OPT_XT_CHECKSUM_EXTENSION(46),
 
   /// Callback invoked when the running program sends a program status
   /// report via OSC 7501. Set to NULL to ignore these reports.
@@ -14622,68 +15822,69 @@ enum GhosttyTerminalOption {
   /// callback too, or programs never see the reply.
   ///
   /// Input type: GhosttyTerminalProgramStatusFn
-  GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS(46),
+  GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS(47),
 
   /// Callback invoked when the running program asks to resize the window,
   /// such as with CSI 8 ; rows ; columns t. Set to NULL to ignore resize
   /// requests.
   ///
   /// Input type: GhosttyTerminalResizeWindowFn
-  GHOSTTY_TERMINAL_OPT_RESIZE_WINDOW(47),
+  GHOSTTY_TERMINAL_OPT_RESIZE_WINDOW(48),
   GHOSTTY_TERMINAL_OPT_MAX_VALUE(2147483647);
 
   final int value;
   const GhosttyTerminalOption(this.value);
 
   static GhosttyTerminalOption fromValue(int value) => switch (value) {
-    0 => GHOSTTY_TERMINAL_OPT_USERDATA,
-    1 => GHOSTTY_TERMINAL_OPT_WRITE_PTY,
-    2 => GHOSTTY_TERMINAL_OPT_BELL,
-    3 => GHOSTTY_TERMINAL_OPT_ENQUIRY,
-    4 => GHOSTTY_TERMINAL_OPT_XTVERSION,
-    5 => GHOSTTY_TERMINAL_OPT_TITLE_CHANGED,
-    6 => GHOSTTY_TERMINAL_OPT_SIZE,
-    7 => GHOSTTY_TERMINAL_OPT_COLOR_SCHEME,
-    8 => GHOSTTY_TERMINAL_OPT_DEVICE_ATTRIBUTES,
-    9 => GHOSTTY_TERMINAL_OPT_TITLE,
-    10 => GHOSTTY_TERMINAL_OPT_PWD,
-    11 => GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND,
-    12 => GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND,
-    13 => GHOSTTY_TERMINAL_OPT_COLOR_CURSOR,
-    14 => GHOSTTY_TERMINAL_OPT_COLOR_PALETTE,
-    15 => GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT,
-    16 => GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_FILE,
-    17 => GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_TEMP_FILE,
-    18 => GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM,
-    19 => GHOSTTY_TERMINAL_OPT_APC_MAX_BYTES,
-    20 => GHOSTTY_TERMINAL_OPT_APC_MAX_BYTES_KITTY,
-    21 => GHOSTTY_TERMINAL_OPT_SELECTION,
-    22 => GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE,
-    23 => GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK,
-    24 => GHOSTTY_TERMINAL_OPT_GLYPH_PROTOCOL,
-    25 => GHOSTTY_TERMINAL_OPT_PWD_CHANGED,
-    26 => GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
-    27 => GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
-    28 => GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES,
-    29 => GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION,
-    30 => GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT,
-    31 => GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES,
-    32 => GHOSTTY_TERMINAL_OPT_TITLE_REPORT,
-    33 => GHOSTTY_TERMINAL_OPT_MODE_DEFAULT,
-    34 => GHOSTTY_TERMINAL_OPT_MODE,
-    35 => GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE,
-    36 => GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES,
-    37 => GHOSTTY_TERMINAL_OPT_TERMINFO_NAME,
-    38 => GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ,
-    39 => GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE_MAX_BYTES,
-    40 => GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK,
-    41 => GHOSTTY_TERMINAL_OPT_RENDER_HOLD,
-    42 => GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT,
-    43 => GHOSTTY_TERMINAL_OPT_RESET,
-    44 => GHOSTTY_TERMINAL_OPT_XT_CHECKSUM_REPORT,
-    45 => GHOSTTY_TERMINAL_OPT_XT_CHECKSUM_EXTENSION,
-    46 => GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS,
-    47 => GHOSTTY_TERMINAL_OPT_RESIZE_WINDOW,
+    0 => GHOSTTY_TERMINAL_OPT_INVALID,
+    1 => GHOSTTY_TERMINAL_OPT_USERDATA,
+    2 => GHOSTTY_TERMINAL_OPT_WRITE_PTY,
+    3 => GHOSTTY_TERMINAL_OPT_BELL,
+    4 => GHOSTTY_TERMINAL_OPT_ENQUIRY,
+    5 => GHOSTTY_TERMINAL_OPT_XTVERSION,
+    6 => GHOSTTY_TERMINAL_OPT_TITLE_CHANGED,
+    7 => GHOSTTY_TERMINAL_OPT_SIZE,
+    8 => GHOSTTY_TERMINAL_OPT_COLOR_SCHEME,
+    9 => GHOSTTY_TERMINAL_OPT_DEVICE_ATTRIBUTES,
+    10 => GHOSTTY_TERMINAL_OPT_TITLE,
+    11 => GHOSTTY_TERMINAL_OPT_PWD,
+    12 => GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND,
+    13 => GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND,
+    14 => GHOSTTY_TERMINAL_OPT_COLOR_CURSOR,
+    15 => GHOSTTY_TERMINAL_OPT_COLOR_PALETTE,
+    16 => GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT,
+    17 => GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_FILE,
+    18 => GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_TEMP_FILE,
+    19 => GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM,
+    20 => GHOSTTY_TERMINAL_OPT_APC_MAX_BYTES,
+    21 => GHOSTTY_TERMINAL_OPT_APC_MAX_BYTES_KITTY,
+    22 => GHOSTTY_TERMINAL_OPT_SELECTION,
+    23 => GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE,
+    24 => GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK,
+    25 => GHOSTTY_TERMINAL_OPT_GLYPH_PROTOCOL,
+    26 => GHOSTTY_TERMINAL_OPT_PWD_CHANGED,
+    27 => GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
+    28 => GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
+    29 => GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES,
+    30 => GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION,
+    31 => GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT,
+    32 => GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES,
+    33 => GHOSTTY_TERMINAL_OPT_TITLE_REPORT,
+    34 => GHOSTTY_TERMINAL_OPT_MODE_DEFAULT,
+    35 => GHOSTTY_TERMINAL_OPT_MODE,
+    36 => GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE,
+    37 => GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES,
+    38 => GHOSTTY_TERMINAL_OPT_TERMINFO_NAME,
+    39 => GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ,
+    40 => GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE_MAX_BYTES,
+    41 => GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK,
+    42 => GHOSTTY_TERMINAL_OPT_RENDER_HOLD,
+    43 => GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT,
+    44 => GHOSTTY_TERMINAL_OPT_RESET,
+    45 => GHOSTTY_TERMINAL_OPT_XT_CHECKSUM_REPORT,
+    46 => GHOSTTY_TERMINAL_OPT_XT_CHECKSUM_EXTENSION,
+    47 => GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS,
+    48 => GHOSTTY_TERMINAL_OPT_RESIZE_WINDOW,
     2147483647 => GHOSTTY_TERMINAL_OPT_MAX_VALUE,
     _ => throw ArgumentError('Unknown value for GhosttyTerminalOption: $value'),
   };
@@ -14724,16 +15925,13 @@ enum GhosttyTerminalOption {
 /// never NULL. All strings are only valid during the callback, so copy any
 /// you want to keep.
 ///
-/// This is a sized struct. Later versions may add fields at the end, and
-/// `size` tells you which fields are present. Every field below has been
-/// present since this struct was introduced.
+/// This struct has a frozen layout and will never gain fields. It is 80 bytes
+/// on 64-bit targets and 44 bytes on wasm32. If a later version of
+/// libghostty-vt has more to report, it will add a new option with a new
+/// struct, and this callback will keep receiving this struct unchanged.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 final class GhosttyTerminalProgramStatus extends ffi.Struct {
-  /// Size of this struct in bytes.
-  @ffi.Size()
-  external int size;
-
   /// What the program is doing.
   @ffi.UnsignedInt()
   external int stateAsInt;
@@ -14862,7 +16060,7 @@ final class GhosttyTerminalProgramStatus extends ffi.Struct {
 /// @param report The report. It and its strings are only valid during the
 /// call.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalProgramStatusFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalProgramStatusFnFunction>>;
 typedef GhosttyTerminalProgramStatusFnFunction =
@@ -14880,15 +16078,13 @@ typedef DartGhosttyTerminalProgramStatusFnFunction =
 
 /// A progress report emitted by the running program.
 ///
-/// This is a sized struct. The callback must only access fields present in the
-/// size reported by `size`.
+/// This struct has a frozen layout and will never gain fields. It is 8 bytes
+/// on every target. If a later version of libghostty-vt has more to report,
+/// it will add a new option with a new struct, and this callback will keep
+/// receiving this struct unchanged.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 final class GhosttyTerminalProgressReport extends ffi.Struct {
-  /// Size of this struct in bytes.
-  @ffi.Size()
-  external int size;
-
   /// Literal progress state reported by the running program.
   @ffi.UnsignedInt()
   external int stateAsInt;
@@ -14903,11 +16099,9 @@ final class GhosttyTerminalProgressReport extends ffi.Struct {
 
   static ffi.Pointer<GhosttyTerminalProgressReport> $allocate(
     ffi.Allocator $allocator, {
-    required int size,
     required GhosttyTerminalProgressState state,
     required int progress,
   }) => $allocator<GhosttyTerminalProgressReport>()
-    ..ref.size = size
     ..ref.state = state
     ..ref.progress = progress;
 }
@@ -14920,7 +16114,7 @@ final class GhosttyTerminalProgressReport extends ffi.Struct {
 /// @param userdata The userdata pointer set via GHOSTTY_TERMINAL_OPT_USERDATA
 /// @param report Borrowed progress report
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalProgressReportFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalProgressReportFnFunction>>;
 typedef GhosttyTerminalProgressReportFnFunction =
@@ -14938,7 +16132,7 @@ typedef DartGhosttyTerminalProgressReportFnFunction =
 
 /// State of a terminal progress report.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 enum GhosttyTerminalProgressState {
   /// Remove any visible progress indication.
   GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE(0),
@@ -14981,7 +16175,7 @@ enum GhosttyTerminalProgressState {
 ///
 /// The terminal stores whatever bytes the shell emitted, without parsing.
 /// That means for OSC 7 the value is the raw URI (typically file://...);
-/// for OSC 9/OSC 1337 it is typically a bare path. The embedder is
+/// for OSC 9/OSC 1337 it is typically a bare path. You are
 /// responsible for decoding any URI scheme or host if it cares about them.
 ///
 /// The callback also fires when the shell clears the pwd (e.g. an empty
@@ -14991,7 +16185,7 @@ enum GhosttyTerminalProgressState {
 /// @param terminal The terminal handle
 /// @param userdata The userdata pointer set via GHOSTTY_TERMINAL_OPT_USERDATA
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalPwdChangedFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalPwdChangedFnFunction>>;
 typedef GhosttyTerminalPwdChangedFnFunction =
@@ -15003,25 +16197,13 @@ typedef DartGhosttyTerminalPwdChangedFnFunction =
 ///
 /// Called when the running program asks the terminal to stop updating
 /// the screen, and again when it lets the screen update again. We call
-/// the time in between a "render hold".
+/// the time in between a "render hold". See @ref guide-rendering-holds for
+/// what to do about one.
 ///
-/// Programs use a hold to avoid flicker. A full-screen program usually
-/// redraws in several steps: clear, draw the text, move the cursor. If
-/// the screen is drawn halfway through, the user sees a broken frame. To
-/// prevent that, the program starts a hold, draws everything, and then
-/// releases the hold. The screen should keep showing the last finished
-/// frame the whole time and then switch to the new one all at once.
+/// `held` is true when the program sets mode 2026
+/// (GHOSTTY_MODE_SYNCHRONIZED_OUTPUT), which is the only way to start a hold today.
 ///
-/// Today the only way a program can start a hold is synchronized output
-/// (DEC private mode 2026, GHOSTTY_MODE_SYNC_OUTPUT). The callback is
-/// named for what the embedder should do rather than for that mode so
-/// that other sources of holds can be added later.
-///
-/// ### When it is called
-///
-/// With `held` set to true when the program sets mode 2026.
-///
-/// With `held` set to false when the hold ends, which happens when:
+/// `held` is false when the hold ends, which happens when:
 ///
 /// - the program resets mode 2026
 /// - the terminal is fully reset, by the program (RIS) or by
@@ -15033,86 +16215,11 @@ typedef DartGhosttyTerminalPwdChangedFnFunction =
 /// is no hold. Changing the mode yourself with GHOSTTY_TERMINAL_OPT_MODE
 /// never invokes the callback.
 ///
-/// ### What to do
-///
-/// When a hold begins, the terminal contains exactly the frame the
-/// program wants left on screen. Nothing after the start of the hold has
-/// been processed yet, even if more bytes follow in the same
-/// ghostty_terminal_vt_write() call. Capture that frame by calling
-/// ghostty_render_state_update() from within the callback, then stop
-/// updating the render state until the hold ends. You can keep drawing
-/// the render state in the meantime. It won't change.
-///
-/// @code{.c}
-/// typedef struct {
-/// GhosttyRenderState render_state;
-/// bool held;
-/// uint64_t hold_started_ms;
-/// } Renderer;
-///
-/// void on_render_hold(GhosttyTerminal terminal, void* userdata, bool held) {
-/// Renderer* r = userdata;
-/// if (held) {
-/// // Capture the frame the program wants left on screen.
-/// ghostty_render_state_update(r->render_state, terminal);
-/// r->hold_started_ms = now_ms();
-/// }
-/// r->held = held;
-/// }
-///
-/// void draw(Renderer* r, GhosttyTerminal terminal) {
-/// // Give up on a program that holds the screen for too long.
-/// if (r->held && now_ms() - r->hold_started_ms >= 1000) {
-/// GhosttyTerminalModeConfig mode = {
-/// .mode = GHOSTTY_MODE_SYNC_OUTPUT,
-/// .value = false,
-/// };
-/// ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_MODE, &mode);
-/// r->held = false;
-/// }
-///
-/// // During a hold, skip the update and draw the captured frame.
-/// if (!r->held) ghostty_render_state_update(r->render_state, terminal);
-/// draw_render_state(r->render_state);
-/// }
-/// @endcode
-///
-/// ### Timeouts
-///
-/// The terminal has no clock, so it never ends a hold on its own. A
-/// program that crashes or forgets to release its hold would freeze the
-/// screen forever, so you need a timeout like the one above. One second
-/// is a common choice. When it expires, reset the mode yourself and go
-/// back to updating normally. Because setting the mode again during a
-/// hold does nothing, a program can't keep pushing your deadline back.
-///
-/// ### Why a callback
-///
-/// You could instead check GHOSTTY_MODE_SYNC_OUTPUT before each draw
-/// and skip the update when it is set. That is simpler, but it has two
-/// problems. First, the frame left on screen is whatever you happened to
-/// draw last, which can be older than what the program intended or even
-/// a half-drawn frame. Second, if the program releases a hold and starts
-/// the next one between two of your draws, you never see the mode turn
-/// off and the finished frame in between is lost. A program that draws
-/// continuously can then appear frozen. Capturing the frame when each
-/// hold begins avoids both.
-///
-/// ### Other notes
-///
-/// You are free to ignore a hold whenever showing live content matters
-/// more, such as when the user scrolls or starts a selection.
-///
-/// Like every callback, this runs on the thread that called
-/// ghostty_terminal_vt_write(). If another thread draws the render
-/// state, protect the update in the callback the same way you protect
-/// any other access to the render state.
-///
 /// @param terminal The terminal handle
 /// @param userdata The userdata pointer set via GHOSTTY_TERMINAL_OPT_USERDATA
 /// @param held True when a hold begins, false when it ends
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalRenderHoldFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalRenderHoldFnFunction>>;
 typedef GhosttyTerminalRenderHoldFnFunction =
@@ -15151,7 +16258,7 @@ typedef DartGhosttyTerminalRenderHoldFnFunction =
 /// @param terminal The terminal handle
 /// @param userdata The userdata pointer set via GHOSTTY_TERMINAL_OPT_USERDATA
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalResetFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalResetFnFunction>>;
 typedef GhosttyTerminalResetFnFunction =
@@ -15161,7 +16268,7 @@ typedef DartGhosttyTerminalResetFnFunction =
 
 /// A request from the running program to resize the window.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 final class GhosttyTerminalResizeWindow extends ffi.Struct {
   @ffi.UnsignedInt()
   external int tagAsInt;
@@ -15178,7 +16285,7 @@ final class GhosttyTerminalResizeWindow extends ffi.Struct {
 /// Called synchronously when the running program asks to resize the window,
 /// such as with CSI 8 ; rows ; columns t. Check `request->tag` first, because
 /// more kinds of requests may be reported in later versions. The terminal is
-/// not resized by this: the embedder decides whether to allow the request,
+/// not resized by this: you decide whether to allow the request,
 /// and if so resizes its window and the terminal. Letting any
 /// program resize the window is a nuisance at best, so consider making this
 /// opt-in for users.
@@ -15187,7 +16294,7 @@ final class GhosttyTerminalResizeWindow extends ffi.Struct {
 /// @param userdata The userdata pointer set via GHOSTTY_TERMINAL_OPT_USERDATA
 /// @param request Borrowed resize request
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalResizeWindowFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalResizeWindowFnFunction>>;
 typedef GhosttyTerminalResizeWindowFnFunction =
@@ -15205,7 +16312,7 @@ typedef DartGhosttyTerminalResizeWindowFnFunction =
 
 /// A request to resize the window's text area to a size in rows and columns.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 final class GhosttyTerminalResizeWindowGrid extends ffi.Struct {
   /// Requested height in rows, or 0 to keep the current height.
   @ffi.Uint16()
@@ -15230,7 +16337,7 @@ final class GhosttyTerminalResizeWindowGrid extends ffi.Struct {
 /// New kinds may be added in later versions. Callbacks should ignore any
 /// tag they don't handle.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 enum GhosttyTerminalResizeWindowTag {
   /// Resize the window's text area to a size in rows and columns
   /// (CSI 8 ; rows ; columns t). The value is in `value.grid`.
@@ -15251,7 +16358,7 @@ enum GhosttyTerminalResizeWindowTag {
 
 /// Window resize request value.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 final class GhosttyTerminalResizeWindowValue extends ffi.Union {
   /// Size in rows and columns (GHOSTTY_TERMINAL_RESIZE_WINDOW_GRID).
   external GhosttyTerminalResizeWindowGrid grid;
@@ -15304,13 +16411,13 @@ final class GhosttyTerminalScrollViewport extends ffi.Struct {
 /// @ingroup terminal
 enum GhosttyTerminalScrollViewportTag {
   /// Scroll to the top of the scrollback.
-  GHOSTTY_SCROLL_VIEWPORT_TOP(0),
+  GHOSTTY_TERMINAL_SCROLL_VIEWPORT_TOP(0),
 
   /// Scroll to the bottom (active area).
-  GHOSTTY_SCROLL_VIEWPORT_BOTTOM(1),
+  GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM(1),
 
   /// Scroll by a delta amount (up is negative).
-  GHOSTTY_SCROLL_VIEWPORT_DELTA(2),
+  GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA(2),
 
   /// Scroll to an absolute row offset from the top of the scrollable
   /// area. Row 0 is the top of the scrollback and the requested row
@@ -15323,7 +16430,7 @@ enum GhosttyTerminalScrollViewportTag {
   /// This is the same row space as the offset field of
   /// GhosttyTerminalScrollbar, so a scrollbar position obtained from
   /// GHOSTTY_TERMINAL_DATA_SCROLLBAR round-trips cleanly.
-  GHOSTTY_SCROLL_VIEWPORT_ROW(3),
+  GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW(3),
 
   /// Scroll by a number of prompts relative to the viewport top. Negative
   /// values move backward and positive values move forward. Requires semantic
@@ -15333,20 +16440,20 @@ enum GhosttyTerminalScrollViewportTag {
   ///
   /// Moving forward through a final prompt continuation can snap to the active
   /// area even when there is no newer prompt.
-  GHOSTTY_SCROLL_VIEWPORT_DELTA_PROMPT(4),
-  GHOSTTY_SCROLL_VIEWPORT_MAX_VALUE(2147483647);
+  GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT(4),
+  GHOSTTY_TERMINAL_SCROLL_VIEWPORT_MAX_VALUE(2147483647);
 
   final int value;
   const GhosttyTerminalScrollViewportTag(this.value);
 
   static GhosttyTerminalScrollViewportTag fromValue(int value) =>
       switch (value) {
-        0 => GHOSTTY_SCROLL_VIEWPORT_TOP,
-        1 => GHOSTTY_SCROLL_VIEWPORT_BOTTOM,
-        2 => GHOSTTY_SCROLL_VIEWPORT_DELTA,
-        3 => GHOSTTY_SCROLL_VIEWPORT_ROW,
-        4 => GHOSTTY_SCROLL_VIEWPORT_DELTA_PROMPT,
-        2147483647 => GHOSTTY_SCROLL_VIEWPORT_MAX_VALUE,
+        0 => GHOSTTY_TERMINAL_SCROLL_VIEWPORT_TOP,
+        1 => GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM,
+        2 => GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA,
+        3 => GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW,
+        4 => GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT,
+        2147483647 => GHOSTTY_TERMINAL_SCROLL_VIEWPORT_MAX_VALUE,
         _ => throw ArgumentError(
           'Unknown value for GhosttyTerminalScrollViewportTag: $value',
         ),
@@ -15357,15 +16464,18 @@ enum GhosttyTerminalScrollViewportTag {
 ///
 /// @ingroup terminal
 final class GhosttyTerminalScrollViewportValue extends ffi.Union {
-  /// Scroll delta (only used with GHOSTTY_SCROLL_VIEWPORT_DELTA). Up is negative.
+  /// Scroll delta (only used with GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA).
+  /// Up is negative.
   @ffi.IntPtr()
   external int delta;
 
-  /// Absolute row offset (only used with GHOSTTY_SCROLL_VIEWPORT_ROW).
+  /// Absolute row offset (only used with
+  /// GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW).
   @ffi.Size()
   external int row;
 
-  /// Prompt delta (only used with GHOSTTY_SCROLL_VIEWPORT_DELTA_PROMPT).
+  /// Prompt delta (only used with
+  /// GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT).
   @ffi.IntPtr()
   external int delta_prompt;
 
@@ -15405,7 +16515,9 @@ final class GhosttyTerminalScrollbar extends ffi.Struct {
 
 /// Options for deriving a line selection from a terminal grid reference.
 ///
-/// This is a sized struct. Use GHOSTTY_INIT_SIZED() to initialize it.
+/// This is a sized struct. Initialize it with GHOSTTY_INIT_SIZED(), then set
+/// the fields you need. See @ref sized-structs.
+///
 /// If whitespace is NULL and whitespace_len is 0, Ghostty's default line-trim
 /// whitespace codepoints are used. If whitespace_len is non-zero, whitespace
 /// must not be NULL.
@@ -15433,7 +16545,9 @@ final class GhosttyTerminalSelectLineOptions extends ffi.Struct {
 
 /// Options for deriving the nearest word selection between two grid references.
 ///
-/// This is a sized struct. Use GHOSTTY_INIT_SIZED() to initialize it.
+/// This is a sized struct. Initialize it with GHOSTTY_INIT_SIZED(), then set
+/// the fields you need. See @ref sized-structs.
+///
 /// If boundary_codepoints is NULL and boundary_codepoints_len is 0, Ghostty's
 /// default word-boundary codepoints are used. If boundary_codepoints_len is
 /// non-zero, boundary_codepoints must not be NULL.
@@ -15460,7 +16574,9 @@ final class GhosttyTerminalSelectWordBetweenOptions extends ffi.Struct {
 
 /// Options for deriving a word selection from a terminal grid reference.
 ///
-/// This is a sized struct. Use GHOSTTY_INIT_SIZED() to initialize it.
+/// This is a sized struct. Initialize it with GHOSTTY_INIT_SIZED(), then set
+/// the fields you need. See @ref sized-structs.
+///
 /// If boundary_codepoints is NULL and boundary_codepoints_len is 0, Ghostty's
 /// default word-boundary codepoints are used. If boundary_codepoints_len is
 /// non-zero, boundary_codepoints must not be NULL.
@@ -15482,66 +16598,6 @@ final class GhosttyTerminalSelectWordOptions extends ffi.Struct {
   external int boundary_codepoints_len;
 }
 
-/// Options for one-shot formatting of a terminal selection.
-///
-/// This is a sized struct. Use GHOSTTY_INIT_SIZED() to initialize it.
-///
-/// If selection is NULL, the terminal's current active selection is used.
-/// If selection is non-NULL, that caller-provided snapshot selection is used.
-///
-/// The selection is formatted from the terminal's active screen using the same
-/// formatting semantics as GhosttyFormatter. For copy/clipboard behavior
-/// matching Ghostty's Screen.selectionString(), use plain output with unwrap
-/// and trim both set to true.
-///
-/// @ingroup selection
-final class GhosttyTerminalSelectionFormatOptions extends ffi.Struct {
-  /// Size of this struct in bytes. Must be set to sizeof(GhosttyTerminalSelectionFormatOptions).
-  @ffi.Size()
-  external int size;
-
-  /// Output format to emit.
-  @ffi.UnsignedInt()
-  external int emitAsInt;
-
-  GhosttyFormatterFormat get emit =>
-      GhosttyFormatterFormat.fromValue(emitAsInt);
-  set emit(GhosttyFormatterFormat value) => emitAsInt = value.value;
-
-  /// Whether to unwrap soft-wrapped lines.
-  @ffi.Bool()
-  external bool unwrap;
-
-  /// Whether to trim trailing whitespace on non-blank lines. Trailing blank
-  /// lines are always trimmed, except in VT output without trimming, where
-  /// they are kept as part of the layout.
-  @ffi.Bool()
-  external bool trim;
-
-  /// Optional selection to format.
-  ///
-  /// If NULL, the terminal's current active selection is used. If the terminal
-  /// has no active selection, formatting returns GHOSTTY_NO_VALUE.
-  ///
-  /// If non-NULL, the pointed-to selection must be a valid snapshot selection
-  /// for this terminal and must obey GhosttySelection lifetime rules.
-  external ffi.Pointer<GhosttySelection> selection;
-
-  static ffi.Pointer<GhosttyTerminalSelectionFormatOptions> $allocate(
-    ffi.Allocator $allocator, {
-    required int size,
-    required GhosttyFormatterFormat emit,
-    required bool unwrap,
-    required bool trim,
-    required ffi.Pointer<GhosttySelection> selection,
-  }) => $allocator<GhosttyTerminalSelectionFormatOptions>()
-    ..ref.size = size
-    ..ref.emit = emit
-    ..ref.unwrap = unwrap
-    ..ref.trim = trim
-    ..ref.selection = selection;
-}
-
 /// A shell integration event, passed to the
 /// `GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT` callback.
 ///
@@ -15552,11 +16608,12 @@ final class GhosttyTerminalSelectionFormatOptions extends ffi.Struct {
 /// Strings are only valid during the callback. Copy them if you need them
 /// later.
 ///
-/// This is a sized struct. Later versions may add fields at the end, and
-/// `size` tells you which fields are present. Every field below has been
-/// present since this struct was introduced, so you only need to check
-/// `size` before reading fields added later. Two fields are likely to be
-/// added in the future:
+/// This struct has a frozen layout and will never gain fields. It is 48 bytes
+/// on 64-bit targets and 32 bytes on wasm32. If a later version of
+/// libghostty-vt has more to report, it will add a new option with a new
+/// struct, and this callback will keep receiving this struct unchanged.
+///
+/// Two fields are likely to be added this way in the future:
 ///
 /// - An identifier the shell assigns to each command.
 /// - A flag on `GHOSTTY_SEMANTIC_PROMPT_PROMPT_START` that says the shell
@@ -15564,12 +16621,8 @@ final class GhosttyTerminalSelectionFormatOptions extends ffi.Struct {
 ///
 /// Neither exists yet.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 final class GhosttyTerminalSemanticPrompt extends ffi.Struct {
-  /// Size of this struct in bytes.
-  @ffi.Size()
-  external int size;
-
   /// Which step of the command this event reports.
   @ffi.UnsignedInt()
   external int kindAsInt;
@@ -15635,7 +16688,7 @@ final class GhosttyTerminalSemanticPrompt extends ffi.Struct {
 /// @param event The event. It and its strings are only valid during the
 /// call.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalSemanticPromptFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalSemanticPromptFnFunction>>;
 typedef GhosttyTerminalSemanticPromptFnFunction =
@@ -15658,13 +16711,36 @@ typedef DartGhosttyTerminalSemanticPromptFnFunction =
 /// Return true and fill *out_size with the current terminal geometry,
 /// or return false to suppress the report.
 ///
+/// The library zeroes *out_size before the call, so any field you don't
+/// write reads as zero. A typical callback copies the geometry from your
+/// own window state, passed in through GHOSTTY_TERMINAL_OPT_USERDATA:
+///
+/// @code
+/// static bool on_size(GhosttyTerminal terminal,
+/// void* userdata,
+/// GhosttySizeReportSize* out_size) {
+/// const MyWindow* window = userdata;
+/// out_size->rows = window->rows;
+/// out_size->columns = window->columns;
+/// out_size->cell_width = window->cell_width;
+/// out_size->cell_height = window->cell_height;
+/// return true;
+/// }
+/// @endcode
+///
+/// GhosttySizeReportSize is frozen. If a later version of libghostty-vt
+/// needs more fields, it adds a new callback typedef and a new option
+/// key, and keeps calling this callback with GhosttySizeReportSize
+/// forever. A callback written against this header keeps working with
+/// every later version of the library.
+///
 /// @param terminal The terminal handle
 /// @param userdata The userdata pointer set via GHOSTTY_TERMINAL_OPT_USERDATA
 /// @param[out] out_size Pointer to store the terminal size information
 /// @return true if size was filled, false to suppress the XTWINOPS response or
 /// mode 2048 report
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalSizeFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalSizeFnFunction>>;
 typedef GhosttyTerminalSizeFnFunction =
@@ -15810,13 +16886,13 @@ enum GhosttyTerminalStringKind {
 /// Callback function type for title_changed.
 ///
 /// Called when the terminal title changes via escape sequences
-/// (e.g. OSC 0 or OSC 2). The new title can be queried from the
-/// terminal after the callback returns.
+/// (e.g. OSC 0 or OSC 2). Use ghostty_terminal_get() with
+/// GHOSTTY_TERMINAL_DATA_TITLE inside the callback to read the new value.
 ///
 /// @param terminal The terminal handle
 /// @param userdata The userdata pointer set via GHOSTTY_TERMINAL_OPT_USERDATA
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalTitleChangedFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalTitleChangedFnFunction>>;
 typedef GhosttyTerminalTitleChangedFnFunction =
@@ -15836,10 +16912,10 @@ typedef DartGhosttyTerminalTitleChangedFnFunction =
 /// @endcode
 ///
 /// For that sequence, `content` is `7400;status=busy` and `terminator`
-/// is GHOSTTY_OSC_TERMINATOR_BEL. See the Unsupported Sequences section of
-/// the terminal documentation for a complete example.
+/// is GHOSTTY_OSC_TERMINATOR_BEL. See @ref guide-custom-sequences-unknown
+/// for a complete example.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 final class GhosttyTerminalUnknownOscSequence extends ffi.Struct {
   /// True if the sequence was longer than
   /// GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES, or memory ran out while
@@ -15865,7 +16941,7 @@ final class GhosttyTerminalUnknownOscSequence extends ffi.Struct {
 
 /// An unsupported terminal sequence.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 final class GhosttyTerminalUnknownSequence extends ffi.Struct {
   @ffi.UnsignedInt()
   external int tagAsInt;
@@ -15889,7 +16965,7 @@ final class GhosttyTerminalUnknownSequence extends ffi.Struct {
 /// or SUB or aborted by another 8-bit control byte.
 /// - Sequences libghostty-vt implements, even when their contents are
 /// malformed.
-/// - Supported protocols that the embedder turned off.
+/// - Supported protocols that you turned off.
 ///
 /// The callback runs during ghostty_terminal_vt_write(). It may write a reply
 /// to the pty, and that reply stays in order with the terminal's own
@@ -15904,7 +16980,7 @@ final class GhosttyTerminalUnknownSequence extends ffi.Struct {
 /// @param userdata The userdata pointer set via GHOSTTY_TERMINAL_OPT_USERDATA
 /// @param sequence Borrowed unsupported sequence
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalUnknownSequenceFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalUnknownSequenceFnFunction>>;
 typedef GhosttyTerminalUnknownSequenceFnFunction =
@@ -15926,7 +17002,7 @@ typedef DartGhosttyTerminalUnknownSequenceFnFunction =
 /// New kinds may be added in later versions. Callbacks should ignore any
 /// tag they don't handle.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 enum GhosttyTerminalUnknownSequenceTag {
   /// Application Program Command (APC).
   GHOSTTY_TERMINAL_UNKNOWN_SEQUENCE_APC(0),
@@ -15951,7 +17027,7 @@ enum GhosttyTerminalUnknownSequenceTag {
 
 /// Unsupported terminal sequence value.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 final class GhosttyTerminalUnknownSequenceValue extends ffi.Union {
   /// Application Program Command (APC).
   external GhosttyTerminalUnknownStringSequence apc;
@@ -15974,7 +17050,7 @@ final class GhosttyTerminalUnknownSequenceValue extends ffi.Union {
 /// contains the bytes between the sequence introducer and terminator, may
 /// contain arbitrary binary data, and is not null-terminated.
 ///
-/// @ingroup terminal
+/// @ingroup effects
 final class GhosttyTerminalUnknownStringSequence extends ffi.Struct {
   /// Whether content was shortened by the byte limit or allocation failure.
   @ffi.Bool()
@@ -15989,14 +17065,14 @@ final class GhosttyTerminalUnknownStringSequence extends ffi.Struct {
 /// Called when the terminal needs to write data back to the pty, for
 /// example in response to a device status report, mode query, or VT-driven
 /// mode 2048 enable. The data is only valid for the duration of the call;
-/// callers must copy it if it needs to persist.
+/// you must copy it if it needs to persist.
 ///
 /// @param terminal The terminal handle
 /// @param userdata The userdata pointer set via GHOSTTY_TERMINAL_OPT_USERDATA
 /// @param data Pointer to the response bytes
 /// @param len Length of the response in bytes
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalWritePtyFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalWritePtyFnFunction>>;
 typedef GhosttyTerminalWritePtyFnFunction =
@@ -16016,9 +17092,10 @@ typedef DartGhosttyTerminalWritePtyFnFunction =
 
 /// Where ghostty_terminal_vt_write_until() stopped, and why.
 ///
-/// Initialize this struct with GHOSTTY_INIT_SIZED(). The call resets every
-/// field except `size` before it writes the result, so you can reuse one
-/// struct across calls.
+/// This is a sized struct. Initialize it with GHOSTTY_INIT_SIZED() before
+/// the first call. See @ref sized-structs. Each call resets every field except
+/// `size` before it writes the result, so you can reuse one struct across
+/// calls.
 ///
 /// Fields that don't apply to a stop are zero. Zero is also a valid value
 /// for `kind`, `introducer` and `end`, so always check `reached` first to
@@ -16123,7 +17200,7 @@ final class GhosttyTerminalWriteStop extends ffi.Struct {
 /// @param userdata The userdata pointer set via GHOSTTY_TERMINAL_OPT_USERDATA
 /// @return The version string to report
 ///
-/// @ingroup terminal
+/// @ingroup effects
 typedef GhosttyTerminalXtversionFn =
     ffi.Pointer<ffi.NativeFunction<GhosttyTerminalXtversionFnFunction>>;
 typedef GhosttyTerminalXtversionFnFunction =
@@ -16134,7 +17211,7 @@ typedef GhosttyTerminalXtversionFnFunction =
 
 /// Opaque handle to a tracked grid reference.
 ///
-/// A tracked grid reference is owned by the caller and must be freed with
+/// A tracked grid reference is owned by you and must be freed with
 /// ghostty_tracked_grid_ref_free(). If the terminal that created it is freed
 /// first, the handle remains valid only for tracked-grid-ref APIs: it reports no
 /// value and can still be freed.

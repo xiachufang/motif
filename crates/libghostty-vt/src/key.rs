@@ -1,17 +1,45 @@
-//! Encoding key events into terminal escape sequences,
+//! Encode key events with the legacy encoding or the Kitty keyboard protocol.
 //!
-//! Supports both legacy encoding as well as Kitty Keyboard Protocol.
+//! Encode key events into terminal escape sequences, with the legacy encoding
+//! or the Kitty Keyboard Protocol.
 //!
-//! # Basic Usage
+//! An encoder has to follow the terminal's modes. If you have a terminal, call
+//! [`Encoder::set_options_from_terminal`] before you encode. You don't need
+//! a terminal to use this, but then you set the options yourself.
 //!
-//!  1. Create an encoder instance with [`Encoder::new`].
-//!  2. Configure encoder options with the various `Encoder::set_*` methods
-//!     or [`Encoder::set_options_from_terminal`] if you have a [`Terminal`].
-//!  3. For each key event:
-//!     *  Create a key event with [`Event::new`] (or reuse an existing one)
-//!     *  Set event properties (action, key, modifiers, etc.)
-//!     *  Encode with [`Encoder::encode_to_vec`] (with a growable `Vec` buffer)
-//!        or [`Encoder::encode`] (with a fixed byte buffer).
+//! The [Input guide] explains which modes matter and when to sync them.
+//!
+#![doc = crate::guide_ref!("Input guide", "input")]
+//!
+//! # Example
+//!
+//! ```rust
+//! use libghostty_vt::key;
+//! # use libghostty_vt::error::Error;
+//!
+//! # fn main() -> Result<(), Error> {
+//! // Create encoder
+//! let mut encoder = key::Encoder::new()?;
+//!
+//! // Enable Kitty keyboard protocol with all features
+//! encoder.set_kitty_flags(key::KittyKeyFlags::ALL);
+//!
+//! // Create and configure key event for Ctrl+C press
+//! let mut event = key::Event::new()?;
+//! event
+//!     .set_action(key::Action::Press)
+//!     .set_key(key::Key::C)
+//!     .set_mods(key::Mods::CTRL)
+//!     .set_unshifted_codepoint('c');
+//!
+//! // Encode the key event
+//! let mut buf = [0u8; 128];
+//! let len = encoder.encode(&event, &mut buf)?;
+//!
+//! // Use the encoded sequence (e.g., write to terminal)
+//! println!("{}", buf[0..len].escape_ascii());
+//! # Ok(()) }
+//! ```
 use std::mem::MaybeUninit;
 
 use crate::{
@@ -35,14 +63,17 @@ impl<'alloc> Encoder<'alloc> {
 
     /// Create a new key encoder instance with a custom allocator.
     ///
-    /// See the [crate-level documentation](crate#memory-management-and-lifetimes)
-    /// regarding custom memory management and lifetimes.
-    pub fn new_with_alloc<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
+    /// See [Memory] regarding custom memory management and lifetimes.
+    ///
+    #[doc = crate::book_ref!("Memory", "memory")]
+    pub fn new_in<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
         // SAFETY: Borrow checking should forbid invalid allocators
         unsafe { Self::new_inner(alloc.to_raw()) }
     }
 
     unsafe fn new_inner(alloc: *const ffi::Allocator) -> Result<Self> {
+        crate::sys::GATE.freeze();
+
         let mut raw: ffi::KeyEncoder = std::ptr::null_mut();
         let result = unsafe { ffi::ghostty_key_encoder_new(alloc, &raw mut raw) };
         from_result(result)?;
@@ -54,7 +85,8 @@ impl<'alloc> Encoder<'alloc> {
         option: ffi::KeyEncoderOption::Type,
         value: *const std::ffi::c_void,
     ) {
-        unsafe { ffi::ghostty_key_encoder_setopt(self.0.as_raw(), option, value) }
+        crate::sys::GATE.freeze();
+        unsafe { ffi::ghostty_key_encoder_set(self.0.as_raw(), option, value) };
     }
 
     /// Encode a key event into a terminal escape sequence.
@@ -66,13 +98,14 @@ impl<'alloc> Encoder<'alloc> {
     /// keys typically don't generate escape sequences. Check the returned
     /// `Vec` to determine if any data was written.
     pub fn encode_to_vec(&mut self, event: &Event, vec: &mut Vec<u8>) -> Result<()> {
-        let remaining = vec.capacity() - vec.len();
-
         let written = match self.encode_to_uninit_buf(event, vec.spare_capacity_mut()) {
             Ok(v) => Ok(v),
             Err(Error::OutOfSpace { required }) => {
-                // Retry with more capacity
-                vec.reserve(required - remaining);
+                // `required` is the whole encoding, and `reserve` counts from
+                // `len`, not from the end of the current capacity, so ask for
+                // all of it. Subtracting the spare capacity undershoots
+                // whenever the vector isn't full, and the retry fails again.
+                vec.reserve(required);
                 self.encode_to_uninit_buf(event, vec.spare_capacity_mut())
             }
             Err(e) => Err(e),
@@ -110,6 +143,8 @@ impl<'alloc> Encoder<'alloc> {
         event: &Event,
         buf: &mut [MaybeUninit<u8>],
     ) -> Result<usize> {
+        crate::sys::GATE.freeze();
+
         let mut written: usize = 0;
         let result = unsafe {
             ffi::ghostty_key_encoder_encode(
@@ -133,9 +168,10 @@ impl<'alloc> Encoder<'alloc> {
     /// Note that the `macos_option_as_alt` option cannot be determined from
     /// terminal state and is reset to [`OptionAsAlt::False`] by this call.
     /// Use [`Encoder::set_macos_option_as_alt`] to set it afterward if needed.
-    pub fn set_options_from_terminal(&mut self, terminal: &Terminal<'_, '_>) -> &mut Self {
+    pub fn set_options_from_terminal(&mut self, terminal: &Terminal<'_>) -> &mut Self {
+        crate::sys::GATE.freeze();
         unsafe {
-            ffi::ghostty_key_encoder_setopt_from_terminal(self.0.as_raw(), terminal.inner.as_raw());
+            ffi::ghostty_key_encoder_set_from_terminal(self.0.as_raw(), terminal.inner.as_raw());
         }
         self
     }
@@ -218,6 +254,7 @@ impl<'alloc> Encoder<'alloc> {
 
 impl Drop for Encoder<'_> {
     fn drop(&mut self) {
+        crate::sys::GATE.freeze();
         unsafe { ffi::ghostty_key_encoder_free(self.0.as_raw()) }
     }
 }
@@ -239,14 +276,17 @@ impl<'alloc> Event<'alloc> {
 
     /// Create a new key event instance with a custom allocator.
     ///
-    /// See the [crate-level documentation](crate#memory-management-and-lifetimes)
-    /// regarding custom memory management and lifetimes.
-    pub fn new_with_alloc<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
+    /// See [Memory] regarding custom memory management and lifetimes.
+    ///
+    #[doc = crate::book_ref!("Memory", "memory")]
+    pub fn new_in<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
         // SAFETY: Borrow checking should forbid invalid allocators
         unsafe { Self::new_inner(alloc.to_raw()) }
     }
 
     unsafe fn new_inner(alloc: *const ffi::Allocator) -> Result<Self> {
+        crate::sys::GATE.freeze();
+
         let mut raw: ffi::KeyEvent = std::ptr::null_mut();
         let result = unsafe { ffi::ghostty_key_event_new(alloc, &raw mut raw) };
         from_result(result)?;
@@ -258,45 +298,59 @@ impl<'alloc> Event<'alloc> {
 
     /// Set the key action (press, release, repeat).
     pub fn set_action(&mut self, action: Action) -> &mut Self {
-        unsafe { ffi::ghostty_key_event_set_action(self.inner.as_raw(), action.into()) }
+        crate::sys::GATE.freeze();
+
+        unsafe { ffi::ghostty_key_event_set_action(self.inner.as_raw(), action.into()) };
         self
     }
 
     /// Get the key action (press, release, repeat).
     #[must_use]
     pub fn action(&self) -> Action {
+        crate::sys::GATE.freeze();
+
         Action::try_from(unsafe { ffi::ghostty_key_event_get_action(self.inner.as_raw()) })
             .unwrap_or(Action::Press)
     }
 
     /// Set the physical key code.
     pub fn set_key(&mut self, key: Key) -> &mut Self {
-        unsafe { ffi::ghostty_key_event_set_key(self.inner.as_raw(), key.into()) }
+        crate::sys::GATE.freeze();
+
+        unsafe { ffi::ghostty_key_event_set_key(self.inner.as_raw(), key.into()) };
         self
     }
 
     /// Get the physical key code.
     #[must_use]
     pub fn key(&self) -> Key {
+        crate::sys::GATE.freeze();
+
         Key::try_from(unsafe { ffi::ghostty_key_event_get_key(self.inner.as_raw()) })
             .unwrap_or(Key::Unidentified)
     }
 
     /// Set the modifier keys bitmask.
     pub fn set_mods(&mut self, mods: Mods) -> &mut Self {
-        unsafe { ffi::ghostty_key_event_set_mods(self.inner.as_raw(), mods.bits()) }
+        crate::sys::GATE.freeze();
+
+        unsafe { ffi::ghostty_key_event_set_mods(self.inner.as_raw(), mods.bits()) };
         self
     }
 
     /// Get the modifier keys bitmask.
     #[must_use]
     pub fn mods(&self) -> Mods {
+        crate::sys::GATE.freeze();
+
         Mods::from_bits_retain(unsafe { ffi::ghostty_key_event_get_mods(self.inner.as_raw()) })
     }
 
     /// Set the consumed modifiers bitmask.
     pub fn set_consumed_mods(&mut self, mods: Mods) -> &mut Self {
-        unsafe { ffi::ghostty_key_event_set_consumed_mods(self.inner.as_raw(), mods.bits()) }
+        crate::sys::GATE.freeze();
+
+        unsafe { ffi::ghostty_key_event_set_consumed_mods(self.inner.as_raw(), mods.bits()) };
         self
     }
 
@@ -304,19 +358,24 @@ impl<'alloc> Event<'alloc> {
     #[must_use]
     pub fn consumed_mods(&self) -> Mods {
         Mods::from_bits_retain(unsafe {
+            crate::sys::GATE.freeze();
             ffi::ghostty_key_event_get_consumed_mods(self.inner.as_raw())
         })
     }
 
     /// Set whether the key event is part of a composition sequence.
     pub fn set_composing(&mut self, composing: bool) -> &mut Self {
-        unsafe { ffi::ghostty_key_event_set_composing(self.inner.as_raw(), composing) }
+        crate::sys::GATE.freeze();
+
+        unsafe { ffi::ghostty_key_event_set_composing(self.inner.as_raw(), composing) };
         self
     }
 
     /// Get whether the key event is part of a composition sequence.
     #[must_use]
     pub fn is_composing(&self) -> bool {
+        crate::sys::GATE.freeze();
+
         unsafe { ffi::ghostty_key_event_get_composing(self.inner.as_raw()) }
     }
 
@@ -333,16 +392,16 @@ impl<'alloc> Event<'alloc> {
     pub fn set_utf8<S: Into<String>>(&mut self, text: Option<S>) -> &mut Self {
         self.text = text.map(Into::into);
 
+        crate::sys::GATE.freeze();
         match &self.text {
             Some(text) => unsafe {
                 ffi::ghostty_key_event_set_utf8(
                     self.inner.as_raw(),
-                    text.as_ptr().cast(),
-                    text.len(),
+                    ffi::String::from(text.as_str().as_bytes()),
                 );
             },
             None => unsafe {
-                ffi::ghostty_key_event_set_utf8(self.inner.as_raw(), std::ptr::null(), 0);
+                ffi::ghostty_key_event_set_utf8(self.inner.as_raw(), ffi::String::default());
             },
         }
         self
@@ -357,6 +416,7 @@ impl<'alloc> Event<'alloc> {
 
     /// Set the unshifted Unicode codepoint.
     pub fn set_unshifted_codepoint(&mut self, codepoint: char) -> &mut Self {
+        crate::sys::GATE.freeze();
         unsafe {
             ffi::ghostty_key_event_set_unshifted_codepoint(self.inner.as_raw(), codepoint.into());
         }
@@ -366,6 +426,7 @@ impl<'alloc> Event<'alloc> {
     /// Get the unshifted Unicode codepoint.
     #[must_use]
     pub fn unshifted_codepoint(&self) -> char {
+        crate::sys::GATE.freeze();
         unsafe {
             char::from_u32_unchecked(ffi::ghostty_key_event_get_unshifted_codepoint(
                 self.inner.as_raw(),
@@ -376,6 +437,7 @@ impl<'alloc> Event<'alloc> {
 
 impl Drop for Event<'_> {
     fn drop(&mut self) {
+        crate::sys::GATE.freeze();
         unsafe { ffi::ghostty_key_event_free(self.inner.as_raw()) }
     }
 }
@@ -655,5 +717,32 @@ bitflags::bitflags! {
         const REPORT_ASSOCIATED = ffi::KITTY_KEY_REPORT_ASSOCIATED;
         /// All Kitty keyboard protocol flags enabled
         const ALL = ffi::KITTY_KEY_ALL;
+    }
+}
+
+#[cfg(all(test, not(miri)))]
+mod tests {
+    use super::*;
+
+    /// `encode_to_vec` appends to a vector that already holds bytes and has
+    /// some spare capacity, just not enough for the encoding. The retry must
+    /// grow it by the whole encoding, not by what the spare capacity lacks.
+    #[test]
+    fn encode_to_vec_grows_a_partly_filled_vec() {
+        let mut encoder = Encoder::new().unwrap();
+        let mut event = Event::new().unwrap();
+        // Ctrl+Up in the legacy encoding is CSI 1;5A: 6 bytes.
+        event
+            .set_action(Action::Press)
+            .set_key(Key::ArrowUp)
+            .set_mods(Mods::CTRL);
+
+        let mut vec = Vec::with_capacity(8);
+        vec.extend_from_slice(b"abcd");
+        // The premise: not full, but too little room for the 6 bytes.
+        assert!((1..6).contains(&(vec.capacity() - vec.len())));
+
+        encoder.encode_to_vec(&event, &mut vec).unwrap();
+        assert_eq!(vec, b"abcd\x1b[1;5A");
     }
 }

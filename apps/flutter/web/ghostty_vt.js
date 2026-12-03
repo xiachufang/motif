@@ -19,11 +19,11 @@
   const TERMINAL_DATA_SCROLLBAR = 9;
   const TERMINAL_DATA_VIEWPORT_ACTIVE = 32;
   const TERMINAL_DATA_MODE = 37;
-  const TERMINAL_OPT_SCROLLBACK_MAX_BYTES = 27;
-  const TERMINAL_OPT_SCROLLBACK_MAX_LINES = 28;
+  const TERMINAL_OPT_SCROLLBACK_MAX_BYTES = 28;
+  const TERMINAL_OPT_SCROLLBACK_MAX_LINES = 29;
   const SCROLL_VIEWPORT_BOTTOM = 1;
   const SCROLL_VIEWPORT_ROW = 3;
-  const RENDER_STATE_OPTION_OVERSCAN = 1;
+  const RENDER_STATE_OPTION_OVERSCAN = 2;
   const MODE_BRACKETED_PASTE = 2004;
 
   let e = null; // wasm exports
@@ -34,10 +34,11 @@
   const textEncoder = new TextEncoder();
 
   // Scratch slots (allocated once after load).
-  let rsSlot, iterSlot, cellsSlot, lenSlot, gbuf;
+  let rsSlot, iterSlot, cellsSlot, lenSlot;
+  let graphemeBuffer, graphemeBytes, graphemeCapacity;
   let terminalDataSlot, scrollbarSlot, scrollViewportSlot;
   let keyEncoder, keyEvent, keyBuf, keyLenSlot, pasteModeSlot;
-  let keyTextBuf, keyTextCapacity;
+  let keyText, keyTextBuf, keyTextCapacity;
 
   const freeBytes = (ptr, len) => {
     if (ptr && e.ghostty_wasm_free) {
@@ -65,6 +66,27 @@
     return dv().getUint8(terminalDataSlot) !== 0;
   };
 
+  const readGrapheme = (cells) => {
+    if (e.ghostty_render_state_row_cells_get(cells, GLEN, lenSlot) !== 0) return '';
+    const length = rdU32(lenSlot);
+    if (!length) return '';
+    if (length > graphemeCapacity) {
+      freeBytes(graphemeBytes, graphemeCapacity * 4);
+      while (graphemeCapacity < length) graphemeCapacity *= 2;
+      graphemeBytes = alloc(graphemeCapacity * 4);
+    }
+    const d = dv();
+    d.setUint32(graphemeBuffer, graphemeBytes, true);
+    d.setUint32(graphemeBuffer + 4, graphemeCapacity, true);
+    d.setUint32(graphemeBuffer + 8, 0, true);
+    if (e.ghostty_render_state_row_cells_get(cells, GBUF, graphemeBuffer) !== 0) return '';
+    let text = '';
+    for (let i = 0; i < rdU32(graphemeBuffer + 8); i++) {
+      text += String.fromCodePoint(d.getUint32(graphemeBytes + i * 4, true));
+    }
+    return text;
+  };
+
   const scrollViewport = (term, tag, value = 0) => {
     // GhosttyTerminalScrollViewport is a 4-byte tag followed by an 8-byte
     // aligned, 16-byte union. intptr_t is 32-bit for wasm32.
@@ -89,11 +111,12 @@
 
       // Use Ghostty's physical-line limit. The constructor also installs a
       // small byte limit, so remove it before enabling the 10,000-line cap.
-      e.ghostty_terminal_set(terminal, TERMINAL_OPT_SCROLLBACK_MAX_BYTES, 0);
-      const lineLimit = alloc(4); // wasm32 size_t
-      dv().setUint32(lineLimit, 10000, true);
-      e.ghostty_terminal_set(terminal, TERMINAL_OPT_SCROLLBACK_MAX_LINES, lineLimit);
-      freeBytes(lineLimit, 4);
+      const limit = alloc(4); // wasm32 size_t
+      dv().setUint32(limit, 0xffffffff, true); // SIZE_MAX disables the byte limit.
+      e.ghostty_terminal_set(terminal, TERMINAL_OPT_SCROLLBACK_MAX_BYTES, limit);
+      dv().setUint32(limit, 10000, true);
+      e.ghostty_terminal_set(terminal, TERMINAL_OPT_SCROLLBACK_MAX_LINES, limit);
+      freeBytes(limit, 4);
       return terminal;
     },
 
@@ -129,7 +152,7 @@
     // Encode one semantic key event against the terminal's current modes.
     // key/action/mods use the public Ghostty C API enum values.
     encodeKey(term, key, action, mods, text, unshiftedCodepoint) {
-      e.ghostty_key_encoder_setopt_from_terminal(keyEncoder, term);
+      e.ghostty_key_encoder_set_from_terminal(keyEncoder, term);
       e.ghostty_key_event_set_key(keyEvent, key);
       e.ghostty_key_event_set_action(keyEvent, action);
       e.ghostty_key_event_set_mods(keyEvent, mods);
@@ -147,7 +170,9 @@
         }
         if (textLen) u8().set(encoded, keyTextBuf);
       }
-      e.ghostty_key_event_set_utf8(keyEvent, textLen ? keyTextBuf : 0, textLen);
+      dv().setUint32(keyText, textLen ? keyTextBuf : 0, true);
+      dv().setUint32(keyText + 4, textLen, true);
+      e.ghostty_key_event_set_utf8(keyEvent, keyText);
       const result = e.ghostty_key_encoder_encode(
         keyEncoder,
         keyEvent,
@@ -158,7 +183,9 @@
       const written = rdU32(keyLenSlot);
       const output = result === 0 && written ? u8().slice(keyBuf, keyBuf + written) : new Uint8Array();
       // The event doesn't own the text pointer; don't retain it between calls.
-      e.ghostty_key_event_set_utf8(keyEvent, 0, 0);
+      dv().setUint32(keyText, 0, true);
+      dv().setUint32(keyText + 4, 0, true);
+      e.ghostty_key_event_set_utf8(keyEvent, keyText);
       return output;
     },
 
@@ -204,13 +231,7 @@
         let line = '';
         let cg = 0;
         while (e.ghostty_render_state_row_cells_next(cells()) && cg++ < 2000) {
-          e.ghostty_render_state_row_cells_get(cells(), GLEN, lenSlot);
-          const glen = rdU32(lenSlot);
-          if (glen > 0) {
-            e.ghostty_render_state_row_cells_get(cells(), GBUF, gbuf);
-            const d = dv();
-            for (let i = 0; i < glen; i++) line += String.fromCodePoint(d.getUint32(gbuf + i * 4, true));
-          }
+          line += readGrapheme(cells());
         }
         rows.push(line.replace(/\s+$/, ''));
       }
@@ -249,15 +270,7 @@
         let cur = null;
         let cg = 0;
         while (e.ghostty_render_state_row_cells_next(cells()) && cg++ < 2000) {
-          e.ghostty_render_state_row_cells_get(cells(), GLEN, lenSlot);
-          const glen = rdU32(lenSlot);
-          let ch = ' ';
-          if (glen > 0) {
-            e.ghostty_render_state_row_cells_get(cells(), GBUF, gbuf);
-            const d = dv();
-            ch = '';
-            for (let i = 0; i < glen; i++) ch += String.fromCodePoint(d.getUint32(gbuf + i * 4, true));
-          }
+          const ch = readGrapheme(cells()) || ' ';
           const f = readColor(FG_COLOR, defaultForeground);
           const b = readColor(BG_COLOR, defaultBackground);
           if (cur && cur.f[0] === f[0] && cur.f[1] === f[1] && cur.f[2] === f[2] &&
@@ -317,7 +330,9 @@
       cellsSlot = alloc(4);
       e.ghostty_render_state_row_cells_new(0, cellsSlot);
       lenSlot = alloc(4);
-      gbuf = alloc(64 * 4);
+      graphemeBuffer = alloc(12); // GhosttyCodepointBuffer on wasm32
+      graphemeCapacity = 64;
+      graphemeBytes = alloc(graphemeCapacity * 4);
       terminalDataSlot = alloc(4);
       scrollbarSlot = alloc(24);
       scrollViewportSlot = alloc(24);
@@ -330,6 +345,7 @@
       keyBuf = alloc(256);
       keyLenSlot = alloc(4);
       pasteModeSlot = alloc(4); // GhosttyTerminalModeConfig
+      keyText = alloc(8); // GhosttyString on wasm32
       keyTextCapacity = 64;
       keyTextBuf = alloc(keyTextCapacity);
       return true;

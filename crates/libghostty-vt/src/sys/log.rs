@@ -1,10 +1,5 @@
 //! Logging functionality.
-use std::sync::RwLock;
-
-use crate::{
-    error::{Error, Result},
-    ffi,
-};
+use crate::ffi;
 
 /// Callback type for logging.
 ///
@@ -14,10 +9,8 @@ use crate::{
 ///
 /// When the log is unscoped (default scope), scope has zero length.
 ///
-/// The callback must be safe to call from any thread.
-///
-/// See [`set_logger`] for more details.
-pub trait Logger: Send + Sync + 'static {
+/// See [`sys::LOGGER`](LOGGER) for more details.
+pub trait Logger: Sync + 'static {
     /// Log a message with the given level and scope.
     fn log(&self, level: Level, scope: &str, message: &str);
 }
@@ -26,11 +19,11 @@ pub trait Logger: Send + Sync + 'static {
 ///
 /// Formats each message as `[level](scope): message\n`.
 ///
-/// Can be passed directly to [`set_logger`]:
+/// Can be passed directly to `sys::LOGGER.install()`:
 ///
 /// ```
-/// use libghostty_vt::log;
-/// log::set_logger(Some(Box::new(log::LogStderr)));
+/// use libghostty_vt::sys;
+/// sys::LOGGER.install(&sys::LogStderr).unwrap();
 /// ```
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct LogStderr;
@@ -119,27 +112,28 @@ pub enum Level {
     Debug = ffi::SysLogLevel::DEBUG,
 }
 
-static LOGGER: RwLock<Option<Box<dyn Logger>>> = RwLock::new(None);
-
-/// Set the log callback.
+/// The log callback.
 ///
-/// When set, internal library log messages are delivered to this
-/// callback. When cleared (set to `None`), log messages are silently
-/// discarded.
+/// When installed, internal library log messages are delivered to this
+/// callback. Otherwise, log messages are silently discarded. Log messages
+/// with a non-UTF-8 scope or message are also discarded.
 ///
 /// Which log levels are emitted depends on the build mode of the library and
 /// is not configurable at runtime. Debug builds emit all levels (debug and
 /// above). Release builds emit info and above; debug-level messages are
 /// compiled out entirely and will never reach the callback.
 ///
+/// This is a process-global setting. It is simplest to set it once at
+/// startup, before using any terminal functionality that depends on it.
+///
 /// # Examples
 ///
 /// Use [`LogStderr`] as a simple way to write formatted logs to stderr:
 ///
 /// ```
-/// use libghostty_vt::{set_logger, log::LogStderr};
-/// # fn main() -> Result<(), Box<dyn std::error::Error>>{
-/// set_logger(Some(Box::new(LogStderr)))?;
+/// use libghostty_vt::sys;
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// sys::LOGGER.install(&sys::LogStderr)?;
 /// # Ok(())}
 /// ```
 ///
@@ -147,9 +141,10 @@ static LOGGER: RwLock<Option<Box<dyn Logger>>> = RwLock::new(None);
 /// `tracing` events with `TracingLogger`:
 ///
 /// ```ignore
+/// use libghostty_vt::sys;
 /// # fn main() -> Result<(), Box<dyn std::error::Error>>{
 /// tracing_subscriber::fmt().init();
-/// libghostty_vt::set_logger(Some(Box::new(libghostty_vt::log::TracingLogger)))?;
+/// sys::LOGGER.install(&sys::TracingLogger)?;
 /// # Ok(())}
 /// ```
 ///
@@ -157,56 +152,49 @@ static LOGGER: RwLock<Option<Box<dyn Logger>>> = RwLock::new(None);
 /// to any `log`-compatible logger, including the one currently used globally:
 ///
 /// ```ignore
+/// use libghostty_vt::sys;
 /// # fn main() -> Result<(), Box<dyn std::error::Error>>{
 /// // Any logger will do, though usually you want to use the global logger
-/// libghostty_vt::set_logger(Some(Box::new(log::logger())))?;
+/// sys::LOGGER.install(log::logger())?;
 /// # Ok(())}
 /// ```
-pub fn set_logger(f: Option<Box<dyn Logger>>) -> Result<()> {
-    unsafe extern "C" fn callback(
-        _userdata: *mut std::ffi::c_void,
-        level: ffi::SysLogLevel::Type,
-        scope: *const u8,
-        scope_len: usize,
-        message: *const u8,
-        message_len: usize,
-    ) {
-        let scope = unsafe { std::slice::from_raw_parts(scope, scope_len) };
-        let Ok(scope) = std::str::from_utf8(scope) else {
-            return;
-        };
-        let message = unsafe { std::slice::from_raw_parts(message, message_len) };
-        let Ok(message) = std::str::from_utf8(message) else {
-            return;
-        };
-        let Ok(level) = Level::try_from(level) else {
-            return;
-        };
+pub static LOGGER: super::SysFunc<dyn Logger> = super::SysFunc::new(
+    ffi::SysOption::LOG,
+    trampoline as Trampoline as *const std::ffi::c_void,
+);
 
-        let Ok(log) = LOGGER.read() else {
-            return;
-        };
-        let Some(log) = log.as_deref() else {
-            return;
-        };
-        log.log(level, scope, message);
-    }
+type Trampoline = unsafe extern "C" fn(
+    _userdata: *mut std::ffi::c_void,
+    level: ffi::SysLogLevel::Type,
+    scope: *const u8,
+    scope_len: usize,
+    message: *const u8,
+    message_len: usize,
+);
 
-    // Write out the matches here to coerce function items into function
-    // pointers, and trait impls into boxed trait objects. Yes, this is
-    // the simplest way to do so.
-    let ptr: ffi::SysLogFn = match f {
-        None => None,
-        Some(_) => Some(callback),
+unsafe extern "C" fn trampoline(
+    _userdata: *mut std::ffi::c_void,
+    level: ffi::SysLogLevel::Type,
+    scope: *const u8,
+    scope_len: usize,
+    message: *const u8,
+    message_len: usize,
+) {
+    let Some(log) = LOGGER.get() else {
+        return;
     };
-    {
-        let Ok(mut logger) = LOGGER.write() else {
-            return Err(Error::InvalidValue);
-        };
-        *logger = f;
-    }
-    crate::sys_set(
-        ffi::SysOption::LOG,
-        ptr.map_or(std::ptr::null(), |p| p as *const std::ffi::c_void),
-    )
+
+    let scope = unsafe { std::slice::from_raw_parts(scope, scope_len) };
+    let Ok(scope) = std::str::from_utf8(scope) else {
+        return;
+    };
+    let message = unsafe { std::slice::from_raw_parts(message, message_len) };
+    let Ok(message) = std::str::from_utf8(message) else {
+        return;
+    };
+    let Ok(level) = Level::try_from(level) else {
+        return;
+    };
+
+    log.log(level, scope, message);
 }

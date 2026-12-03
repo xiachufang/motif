@@ -18,9 +18,7 @@ void main() {
       cursorInViewport: true,
       cursorX: 0,
       cursorY: 0,
-      cursorStyle: GhosttyRenderStateCursorVisualStyle
-          .GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BLOCK
-          .value,
+      cursorStyle: GhosttyCursorStyle.GHOSTTY_CURSOR_STYLE_BLOCK.value,
       mouseTrackingActive: false,
       alternateScreenActive: false,
       viewportActive: true,

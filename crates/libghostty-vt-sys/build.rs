@@ -38,13 +38,7 @@ impl LinkMode {
                     file_name == "libghostty-vt.so" || file_name.starts_with("libghostty-vt.so.")
                 }
             }
-            Self::Static => {
-                if target.contains("windows") {
-                    file_name == "ghostty-vt-static.lib"
-                } else {
-                    file_name == "libghostty-vt.a"
-                }
-            }
+            Self::Static => file_name == static_archive_name(target),
         }
     }
 
@@ -54,6 +48,37 @@ impl LinkMode {
             Self::Dynamic => "libghostty-vt",
             Self::Static => "libghostty-vt-static",
         }
+    }
+}
+
+fn static_archive_name(target: &str) -> &'static str {
+    if target.contains("windows") {
+        "ghostty-vt-static.lib"
+    } else {
+        "libghostty-vt.a"
+    }
+}
+
+fn emit_static_link_lib<'a>(target: &str, dirs: impl Iterator<Item = &'a Path>) {
+    let name = static_archive_name(target);
+    if target.contains("-apple-") {
+        // Apple ld can pick the dylib for -lghostty-vt when both artifacts
+        // coexist. Give the archive a distinct name in Cargo's output.
+        let archive = dirs
+            .map(|dir| dir.join(name))
+            .find(|path| path.is_file())
+            .expect("missing libghostty-vt static archive");
+        let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR must be set"));
+        std::fs::copy(&archive, out_dir.join("libghostty-vt-static.a"))
+            .unwrap_or_else(|err| panic!("failed to copy {}: {err}", archive.display()));
+        println!("cargo:rustc-link-search=native={}", out_dir.display());
+        println!("cargo:rustc-link-lib=static=ghostty-vt-static");
+    } else if target.contains("windows") {
+        // Windows builds name the static archive differently from the DLL's
+        // import library. Pass the exact Zig filename to rustc.
+        println!("cargo:rustc-link-lib=static:+verbatim={name}");
+    } else {
+        println!("cargo:rustc-link-lib=static=ghostty-vt");
     }
 }
 
@@ -87,9 +112,7 @@ fn main() {
         return;
     }
 
-    // When the pkg-config feature is enabled, prefer an installed library over
-    // fetching Ghostty. libghostty is pre-1.0, so this crate intentionally does
-    // not promise compatibility with every installed C API revision.
+    // Prefer an installed library with a compatible ABI when requested.
     #[cfg(feature = "pkg-config")]
     if try_pkg_config(link_mode) {
         return;
@@ -99,7 +122,7 @@ fn main() {
 }
 
 /// Build libghostty-vt from source via zig. The zig build itself generates
-/// shared and static artifacts plus pkg-config files in `share/pkgconfig/`.
+/// shared and static artifacts plus pkg-config files in `lib/pkgconfig/`.
 fn build_vendored(link_mode: LinkMode) {
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR must be set"));
     let target = env::var("TARGET").expect("TARGET must be set");
@@ -229,7 +252,7 @@ fn build_vendored(link_mode: LinkMode) {
     }
     match link_mode {
         LinkMode::Dynamic => println!("cargo:rustc-link-lib=dylib=ghostty-vt"),
-        LinkMode::Static => println!("cargo:rustc-link-lib=static=ghostty-vt"),
+        LinkMode::Static => emit_static_link_lib(&target, search_dirs.iter().map(PathBuf::as_path)),
     }
     emit_include_metadata(&[include_dir]);
 }
@@ -313,6 +336,7 @@ fn warn_unused_xcframework(lib_dir: &Path) {
 #[cfg(feature = "pkg-config")]
 fn try_pkg_config(link_mode: LinkMode) -> bool {
     let mut config = pkg_config::Config::new();
+    config.range_version("1.0.2".."2");
     let lib = match link_mode {
         LinkMode::Dynamic => config.probe(link_mode.pkg_config_name()),
         LinkMode::Static => config
@@ -349,7 +373,13 @@ fn emit_static_pkg_config_metadata(lib: &pkg_config::Library) {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
 
-    println!("cargo:rustc-link-lib=static=ghostty-vt");
+    emit_static_link_lib(
+        &env::var("TARGET").expect("TARGET must be set"),
+        lib.link_paths
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(lib.link_files.iter().filter_map(|file| file.parent())),
+    );
     for library in &lib.libs {
         if library != "ghostty-vt" {
             println!("cargo:rustc-link-lib={library}");
@@ -370,6 +400,10 @@ fn emit_include_metadata(include_paths: &[PathBuf]) {
     let joined = env::join_paths(include_paths)
         .unwrap_or_else(|error| panic!("failed to join include paths for cargo metadata: {error}"));
     println!("cargo:include={}", joined.to_string_lossy());
+    println!(
+        "cargo:rustc-env=LIBGHOSTTY_VT_SYS_INCLUDE_DIR={}",
+        include_paths[0].display()
+    );
 }
 
 /// Decide which Zig `OptimizeMode` to pass to `zig build`.

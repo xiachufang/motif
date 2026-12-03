@@ -50,7 +50,7 @@ Reference implementation: [ghostling](https://github.com/ghostty-org/ghostling) 
    ```bash
    cd ghostty
    zig build lib-vt
-   # Output: ghostty/zig-out/lib/libghostty-vt.0.1.0.dylib
+   # Output: ghostty/zig-out/lib/libghostty-vt.1.0.2.dylib
    #         ghostty/zig-out/include/ghostty/
    ```
 

@@ -147,7 +147,7 @@ class _CursorSnapshot {
   final int x;
   final int y;
   final int widthCells;
-  final GhosttyRenderStateCursorVisualStyle style;
+  final GhosttyCursorStyle style;
 
   const _CursorSnapshot({
     required this.visible,

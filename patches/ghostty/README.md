@@ -1,15 +1,16 @@
 # Ghostty integration
 
-Motif pins `apps/flutter/ghostty` to upstream commit
-`b2c78c9bd9bc88a16d9c3769b0fb17ddde1b78b1` (1.4.1-dev).
+Motif pins `apps/flutter/ghostty` to libghostty-vt `vt-1.0.2`
+(`573c4a21e02311ae87844af26b6a7a179f82858e`).
 Native, Rust and WebAssembly builds use this same checkout and Zig 0.17.0.
 
 No local patches are currently needed. The previous vertical overscan patch
-is replaced by upstream `GHOSTTY_RENDER_STATE_OPTION_OVERSCAN`, with one row
+is replaced by upstream `GHOSTTY_RENDER_STATE_OPT_OVERSCAN`, with one row
 requested above and below the viewport.
 
 When upgrading the submodule, regenerate both the Rust and Dart bindings
 from its headers and rebuild the ignored WebAssembly artifact.
+Keep the Rust wrapper and the WebAssembly bridge aligned with the pinned C ABI.
 
 Regenerate the checked-in bindings from the pinned headers:
 

@@ -28,10 +28,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 use dashmap::DashMap;
-use libghostty_vt::fmt::{Format, Formatter, FormatterOptions};
-use libghostty_vt::style::RgbColor;
-use libghostty_vt::terminal::Mode;
-use libghostty_vt::{Terminal, TerminalOptions};
+use libghostty_vt::color::Rgb as RgbColor;
+use libghostty_vt::effect::{OnPtyWrite, OnXtversion};
+use libghostty_vt::fmt::{Extras, Format, Formatter};
+use libghostty_vt::mode::Mode;
+use libghostty_vt::Terminal;
 use motif_proto::common::{ClientId, PtyId, UnixMs};
 use motif_proto::event::Event;
 use motif_proto::pty::{PtyCreateParams, PtyInfo, ShellKind};
@@ -935,44 +936,59 @@ fn new_emulator_terminal(
     cols: u16,
     rows: u16,
     response_sink: Option<(PtyWriter, Arc<AtomicBool>)>,
-) -> Option<Terminal<'static, 'static>> {
-    let mut term = Terminal::new(TerminalOptions {
-        cols,
-        rows,
-        max_scrollback: MAX_SCROLLBACK,
-    })
-    .ok()?;
+) -> Option<Terminal<'static>> {
+    let mut term = Terminal::new(cols, rows).ok()?;
 
-    term.set_terminfo_name(Some(TERMINAL_TERMINFO_NAME))
+    term.set_scrollback_max_bytes(Some(MAX_SCROLLBACK))
+        .ok()?
+        .set_terminfo_name(TERMINAL_TERMINFO_NAME)
         .ok()?
         .set_default_fg_color(Some(DEFAULT_TERM_FG))
         .ok()?
         .set_default_bg_color(Some(DEFAULT_TERM_BG))
-        .ok()?
-        .on_xtversion(|_| Some("ghostty"))
         .ok()?;
 
-    if let Some((response_writer, response_enabled)) = response_sink {
-        term.on_pty_write(move |_, bytes| {
-            // `Feed` may contain an unrecognized response-producing protocol
-            // (for example a Kitty graphics command). That data is forwarded
-            // to the downstream Ghostty terminal, which owns its response.
-            // Only scanner-classified `Query` commands are answered here.
-            if !response_enabled.load(Ordering::Relaxed) {
-                return;
-            }
-            let result = {
-                let mut writer = response_writer.lock();
-                writer.write_all(bytes).and_then(|()| writer.flush())
-            };
-            if let Err(error) = result {
-                tracing::warn!(%error, "failed to write Ghostty terminal response to PTY");
-            }
-        })
+    let has_response_sink = response_sink.is_some();
+    let effects = term
+        .register_effects(EmulatorEffects { response_sink })
+        .ok()?
+        .with_on_xtversion()
         .ok()?;
+    if has_response_sink {
+        effects.with_on_pty_write().ok()?;
     }
 
     Some(term)
+}
+
+struct EmulatorEffects {
+    response_sink: Option<(PtyWriter, Arc<AtomicBool>)>,
+}
+
+impl OnXtversion for EmulatorEffects {
+    fn on_xtversion<'t>(&mut self, _terminal: &'t Terminal<'_>) -> Option<&'t [u8]> {
+        Some(b"ghostty")
+    }
+}
+
+impl OnPtyWrite for EmulatorEffects {
+    fn on_pty_write<'t>(&mut self, _terminal: &'t Terminal<'_>, bytes: &'t [u8]) {
+        let Some((response_writer, response_enabled)) = &self.response_sink else {
+            return;
+        };
+        // Answer only scanner-classified queries. The client still owns
+        // responses to control sequences forwarded as regular PTY output.
+        if !response_enabled.load(Ordering::Relaxed) {
+            return;
+        }
+        let result = {
+            let mut writer = response_writer.lock();
+            writer.write_all(bytes).and_then(|()| writer.flush())
+        };
+        if let Err(error) = result {
+            tracing::warn!(%error, "failed to write Ghostty terminal response to PTY");
+        }
+    }
 }
 
 fn emulator_loop(
@@ -1160,26 +1176,18 @@ fn emulator_loop(
 fn formatter_vt_snapshot(term: &Terminal) -> Vec<u8> {
     // Entire active screen + scrollback. With no selection configured, the
     // Formatter covers the whole terminal.
-    let content = match Formatter::new(
-        term,
-        FormatterOptions::new()
-            .with_format(Format::Vt)
-            .with_trim(false)
-            .with_unwrap(false),
-    ) {
-        Ok(mut f) => {
-            let len = f.format_len().unwrap_or(0);
-            let mut buf = vec![0u8; len];
-            match f.format_buf(&mut buf) {
-                Ok(n) => {
-                    buf.truncate(n);
-                    buf
-                }
-                Err(_) => Vec::new(),
-            }
-        }
-        Err(_) => Vec::new(),
-    };
+    let content = Formatter::new(term)
+        .and_then(|mut formatter| {
+            formatter
+                .set_format(Format::Vt)?
+                .set_trim(false)?
+                .set_extras(Extras::empty())?;
+            let mut buf = vec![0; formatter.format_len()?];
+            let written = formatter.format_buf(&mut buf)?;
+            buf.truncate(written);
+            Ok(buf)
+        })
+        .unwrap_or_default();
 
     let alt = term.mode(Mode::ALT_SCREEN_SAVE).unwrap_or(false);
     let mut out: Vec<u8> = Vec::with_capacity(content.len() + 96);
@@ -1200,9 +1208,8 @@ fn formatter_vt_snapshot(term: &Terminal) -> Vec<u8> {
     out.extend_from_slice(&content);
 
     // ── Re-pad the active screen's trimmed trailing blank rows ──
-    // The Formatter drops trailing blank rows of the active screen (even with
-    // `trim:false`). When the content has scrolled, feeding it bottom-aligns the
-    // last *non-blank* row to the screen's bottom, so the whole active screen
+    // If the formatter elides trailing blank rows, replay bottom-aligns the
+    // last non-blank row, so the whole active screen
     // lands `K` rows too low (K = trimmed trailing blanks) while the absolute
     // cursor restore below does not move — the client's cursor ends up K rows
     // above where it belongs. This bites full-screen TUIs that render relative

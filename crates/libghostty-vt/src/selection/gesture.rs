@@ -5,7 +5,7 @@
 //! gesture event objects for synthetic [press](PressEvent), [drag](DragEvent),
 //! [release](ReleaseEvent), [autoscroll tick](AutoscrollTickEvent),
 //! and [deep-press](DeepPressEvent) events, and applies each event with
-//! their respective `apply` method (e.g. [PressEvent::apply]). The returned
+//! their respective `apply` method (e.g. [`PressEvent::apply`]). The returned
 //! [`Selection`] is a snapshot; the embedder decides whether to render it,
 //! format/copy it, or install it as the terminal's active selection.
 
@@ -15,9 +15,10 @@ use crate::{
     alloc::{Allocator, Object},
     error::{Error, Result, from_optional_result, from_result},
     ffi,
-    screen::GridRef,
+    grid_ref::GridRef,
+    point,
     selection::Selection,
-    terminal::{PointCoordinate, Terminal},
+    terminal::Terminal,
 };
 
 #[doc(inline)]
@@ -32,7 +33,7 @@ pub use ffi::SelectionGestureGeometry as Geometry;
 /// # Memory management
 ///
 /// When dropped, this type will temporarily **leak** a small amount of memory
-/// belonging to the internal [`TrackedGridRef`](crate::screen::TrackedGridRef)s.
+/// belonging to the internal [`TrackedGridRef`](crate::grid_ref::TrackedGridRef)s.
 /// They will instead be reclaimed when the terminal they belong to is dropped.
 /// This memory can be preemptively reclaimed by calling the [`Gesture::reset`]
 /// method if needed.
@@ -49,9 +50,10 @@ impl<'alloc> Gesture<'alloc> {
 
     /// Create a new selection gesture instance with a custom allocator.
     ///
-    /// See the [crate-level documentation](crate#memory-management-and-lifetimes)
-    /// regarding custom memory management and lifetimes.
-    pub fn new_with_alloc<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
+    /// See [Memory] regarding custom memory management and lifetimes.
+    ///
+    #[doc = crate::book_ref!("Memory", "memory")]
+    pub fn new_in<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
         // SAFETY: Borrow checking should forbid invalid allocators
         unsafe { Self::new_inner(alloc.to_raw()) }
     }
@@ -65,11 +67,7 @@ impl<'alloc> Gesture<'alloc> {
         })
     }
 
-    fn get<T>(
-        &self,
-        terminal: &Terminal<'_, '_>,
-        tag: ffi::SelectionGestureData::Type,
-    ) -> Result<T> {
+    fn get<T>(&self, terminal: &Terminal<'_>, tag: ffi::SelectionGestureData::Type) -> Result<T> {
         let mut value = MaybeUninit::<T>::zeroed();
         let result = unsafe {
             ffi::ghostty_selection_gesture_get(
@@ -87,41 +85,41 @@ impl<'alloc> Gesture<'alloc> {
     ///
     /// This cancels the active click sequence and releases any tracked terminal
     /// references owned by the gesture without dropping the gesture object.
-    pub fn reset(&mut self, terminal: &Terminal<'_, '_>) {
+    pub fn reset(&mut self, terminal: &Terminal<'_>) {
         unsafe {
             ffi::ghostty_selection_gesture_reset(self.inner.as_raw(), terminal.inner.as_raw());
         }
     }
 
     /// Get the current click count. 0 means inactive.
-    pub fn click_count(&self, terminal: &Terminal<'_, '_>) -> Result<u8> {
+    pub fn click_count(&self, terminal: &Terminal<'_>) -> Result<u8> {
         self.get(terminal, ffi::SelectionGestureData::CLICK_COUNT)
     }
     /// Whether the current/last left-click gesture has dragged.
-    pub fn dragged(&self, terminal: &Terminal<'_, '_>) -> Result<bool> {
+    pub fn dragged(&self, terminal: &Terminal<'_>) -> Result<bool> {
         self.get(terminal, ffi::SelectionGestureData::DRAGGED)
     }
     /// Get the current autoscroll request.
-    pub fn autoscroll(&self, terminal: &Terminal<'_, '_>) -> Result<Autoscroll> {
+    pub fn autoscroll(&self, terminal: &Terminal<'_>) -> Result<Autoscroll> {
         let v = self.get::<ffi::SelectionGestureAutoscroll::Type>(
             terminal,
             ffi::SelectionGestureData::AUTOSCROLL,
         )?;
-        Autoscroll::try_from(v).map_err(|_| Error::InvalidValue)
+        Autoscroll::try_from(v).map_err(|_| Error::Unsupported)
     }
     /// Get the current gesture behavior.
-    pub fn behavior(&self, terminal: &Terminal<'_, '_>) -> Result<Behavior> {
+    pub fn behavior(&self, terminal: &Terminal<'_>) -> Result<Behavior> {
         let v = self.get::<ffi::SelectionGestureBehavior::Type>(
             terminal,
             ffi::SelectionGestureData::BEHAVIOR,
         )?;
-        Behavior::try_from(v).map_err(|_| Error::InvalidValue)
+        Behavior::try_from(v).map_err(|_| Error::Unsupported)
     }
     /// Get the current left-click anchor.
     ///
     /// Returns `None` if there is no valid active anchor.
-    pub fn anchor<'t>(&self, terminal: &'t Terminal<'_, '_>) -> Result<Option<GridRef<'t>>> {
-        let mut grid_ref = ffi::sized!(ffi::GridRef);
+    pub fn anchor<'t>(&self, terminal: &'t Terminal<'_>) -> Result<Option<GridRef<'t>>> {
+        let mut grid_ref = ffi::GridRef::default();
         let result = unsafe {
             ffi::ghostty_selection_gesture_get(
                 self.inner.as_raw(),
@@ -158,7 +156,7 @@ impl Drop for Gesture<'_> {
 struct Event<'alloc> {
     inner: Object<'alloc, ffi::SelectionGestureEventImpl>,
 }
-impl<'alloc> Event<'alloc> {
+impl Event<'_> {
     unsafe fn new_inner(
         alloc: *const ffi::Allocator,
         ty: ffi::SelectionGestureEventType::Type,
@@ -194,9 +192,9 @@ impl<'alloc> Event<'alloc> {
     fn apply<'t>(
         &mut self,
         gesture: &mut Gesture<'_>,
-        terminal: &'t Terminal<'_, '_>,
+        terminal: &'t Terminal<'_>,
     ) -> Result<Option<Selection<'t>>> {
-        let mut selection = ffi::sized!(ffi::Selection);
+        let mut selection = ffi::Selection::default();
 
         let result = unsafe {
             ffi::ghostty_selection_gesture_event(
@@ -210,7 +208,7 @@ impl<'alloc> Event<'alloc> {
 
         // SAFETY: We trust that libghostty will give us a
         // selection object with correct lifetimes.
-        Ok(selection.map(|v| unsafe { Selection::from_raw(v) }))
+        Ok(selection.map(|v| unsafe { Selection::from_raw(terminal.inner.as_raw(), v) }))
     }
 }
 impl Drop for Event<'_> {
@@ -235,9 +233,10 @@ impl<'alloc> PressEvent<'alloc> {
 
     /// Create a new selection gesture press event instance with a custom allocator.
     ///
-    /// See the [crate-level documentation](crate#memory-management-and-lifetimes)
-    /// regarding custom memory management and lifetimes.
-    pub fn new_with_alloc<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
+    /// See [Memory] regarding custom memory management and lifetimes.
+    ///
+    #[doc = crate::book_ref!("Memory", "memory")]
+    pub fn new_in<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
         // SAFETY: Borrow checking should forbid invalid allocators
         unsafe { Self::new_inner(alloc.to_raw()) }
     }
@@ -270,11 +269,11 @@ impl<'alloc> PressEvent<'alloc> {
     /// If unset, press treats the event as untimed and only single-click behavior
     /// is available.
     ///
-    /// Intervals above [`u64::MAX`] nanoseconds in length will be
-    /// silently truncated.
+    /// Intervals above [`u64::MAX`] nanoseconds in length are clamped to
+    /// that.
     #[inline]
     pub fn set_time(&mut self, value: Duration) -> Result<&mut Self> {
-        let nanos = value.as_nanos() as u64;
+        let nanos = u64::try_from(value.as_nanos()).unwrap_or(u64::MAX);
         self.base
             .set(ffi::SelectionGestureEventOption::TIME_NS, &nanos)?;
         Ok(self)
@@ -282,11 +281,11 @@ impl<'alloc> PressEvent<'alloc> {
 
     /// Set the maximum interval between repeat clicks.
     ///
-    /// Intervals above [`u64::MAX`] nanoseconds in length will be
-    /// silently truncated.
+    /// Intervals above [`u64::MAX`] nanoseconds in length are clamped to
+    /// that.
     #[inline]
     pub fn set_repeat_interval(&mut self, value: Duration) -> Result<&mut Self> {
-        let nanos = value.as_nanos() as u64;
+        let nanos = u64::try_from(value.as_nanos()).unwrap_or(u64::MAX);
         self.base
             .set(ffi::SelectionGestureEventOption::REPEAT_INTERVAL_NS, &nanos)?;
         Ok(self)
@@ -326,7 +325,7 @@ impl<'alloc> PressEvent<'alloc> {
     pub fn apply<'t>(
         &mut self,
         gesture: &mut Gesture<'_>,
-        terminal: &'t Terminal<'_, '_>,
+        terminal: &'t Terminal<'_>,
         grid_ref: GridRef<'t>,
     ) -> Result<Option<Selection<'t>>> {
         self.base
@@ -349,9 +348,10 @@ impl<'alloc> ReleaseEvent<'alloc> {
 
     /// Create a new selection gesture release event instance with a custom allocator.
     ///
-    /// See the [crate-level documentation](crate#memory-management-and-lifetimes)
-    /// regarding custom memory management and lifetimes.
-    pub fn new_with_alloc<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
+    /// See [Memory] regarding custom memory management and lifetimes.
+    ///
+    #[doc = crate::book_ref!("Memory", "memory")]
+    pub fn new_in<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
         // SAFETY: Borrow checking should forbid invalid allocators
         unsafe { Self::new_inner(alloc.to_raw()) }
     }
@@ -367,7 +367,7 @@ impl<'alloc> ReleaseEvent<'alloc> {
     pub fn apply<'t>(
         &mut self,
         gesture: &mut Gesture<'_>,
-        terminal: &'t Terminal<'_, '_>,
+        terminal: &'t Terminal<'_>,
         grid_ref: Option<GridRef<'t>>,
     ) -> Result<()> {
         match grid_ref {
@@ -397,9 +397,10 @@ impl<'alloc> DragEvent<'alloc> {
 
     /// Create a new selection gesture drag event instance with a custom allocator.
     ///
-    /// See the [crate-level documentation](crate#memory-management-and-lifetimes)
-    /// regarding custom memory management and lifetimes.
-    pub fn new_with_alloc<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
+    /// See [Memory] regarding custom memory management and lifetimes.
+    ///
+    #[doc = crate::book_ref!("Memory", "memory")]
+    pub fn new_in<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
         // SAFETY: Borrow checking should forbid invalid allocators
         unsafe { Self::new_inner(alloc.to_raw()) }
     }
@@ -451,7 +452,7 @@ impl<'alloc> DragEvent<'alloc> {
     pub fn apply<'t>(
         &mut self,
         gesture: &mut Gesture<'_>,
-        terminal: &'t Terminal<'_, '_>,
+        terminal: &'t Terminal<'_>,
         grid_ref: GridRef<'t>,
         geometry: Geometry,
     ) -> Result<Option<Selection<'t>>> {
@@ -477,9 +478,10 @@ impl<'alloc> AutoscrollTickEvent<'alloc> {
 
     /// Create a new selection gesture autoscroll tick event instance with a custom allocator.
     ///
-    /// See the [crate-level documentation](crate#memory-management-and-lifetimes)
-    /// regarding custom memory management and lifetimes.
-    pub fn new_with_alloc<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
+    /// See [Memory] regarding custom memory management and lifetimes.
+    ///
+    #[doc = crate::book_ref!("Memory", "memory")]
+    pub fn new_in<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
         // SAFETY: Borrow checking should forbid invalid allocators
         unsafe { Self::new_inner(alloc.to_raw()) }
     }
@@ -533,8 +535,8 @@ impl<'alloc> AutoscrollTickEvent<'alloc> {
     pub fn apply<'t>(
         &mut self,
         gesture: &mut Gesture<'_>,
-        terminal: &'t Terminal<'_, '_>,
-        viewport: PointCoordinate,
+        terminal: &'t Terminal<'_>,
+        viewport: point::Coordinate,
         geometry: Geometry,
     ) -> Result<Option<Selection<'t>>> {
         let viewport = ffi::PointCoordinate::from(viewport);
@@ -560,9 +562,10 @@ impl<'alloc> DeepPressEvent<'alloc> {
 
     /// Create a new selection gesture deep press event instance with a custom allocator.
     ///
-    /// See the [crate-level documentation](crate#memory-management-and-lifetimes)
-    /// regarding custom memory management and lifetimes.
-    pub fn new_with_alloc<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
+    /// See [Memory] regarding custom memory management and lifetimes.
+    ///
+    #[doc = crate::book_ref!("Memory", "memory")]
+    pub fn new_in<'ctx: 'alloc>(alloc: &'alloc Allocator<'ctx>) -> Result<Self> {
         // SAFETY: Borrow checking should forbid invalid allocators
         unsafe { Self::new_inner(alloc.to_raw()) }
     }
@@ -597,7 +600,7 @@ impl<'alloc> DeepPressEvent<'alloc> {
     pub fn apply<'t>(
         &mut self,
         gesture: &mut Gesture<'_>,
-        terminal: &'t Terminal<'_, '_>,
+        terminal: &'t Terminal<'_>,
     ) -> Result<Option<Selection<'t>>> {
         self.base.apply(gesture, terminal)
     }
@@ -638,21 +641,25 @@ pub struct Behaviors {
 }
 impl Behaviors {
     /// Create the default selection behaviors.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Set the single click behavior.
+    #[must_use]
     pub fn with_single_click_behavior(mut self, behavior: Behavior) -> Self {
         self.inner.single_click = behavior.into();
         self
     }
     /// Set the double click behavior.
+    #[must_use]
     pub fn with_double_click_behavior(mut self, behavior: Behavior) -> Self {
         self.inner.double_click = behavior.into();
         self
     }
     /// Set the triple click behavior.
+    #[must_use]
     pub fn with_triple_click_behavior(mut self, behavior: Behavior) -> Self {
         self.inner.triple_click = behavior.into();
         self

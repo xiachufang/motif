@@ -103,30 +103,24 @@ class TerminalSnapshotPainter extends CustomPainter {
       final cy = snapshot.cursorY * cellHeight - viewportPixelOffset;
       final cursorWidth = cursorSpan.widthCells * cellWidth;
       final cursorColor = Color(snapshot.cursorArgb);
-      switch (GhosttyRenderStateCursorVisualStyle.fromValue(
-        snapshot.cursorStyle,
-      )) {
-        case GhosttyRenderStateCursorVisualStyle
-            .GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BLOCK:
+      switch (GhosttyCursorStyle.fromValue(snapshot.cursorStyle)) {
+        case GhosttyCursorStyle.GHOSTTY_CURSOR_STYLE_BLOCK:
           canvas.drawRect(
             Rect.fromLTWH(cx, cy, cursorWidth, cellHeight),
             Paint()..color = cursorColor,
           );
           _drawCursorCellText(canvas, cursorColor);
-        case GhosttyRenderStateCursorVisualStyle
-            .GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BAR:
+        case GhosttyCursorStyle.GHOSTTY_CURSOR_STYLE_BAR:
           canvas.drawRect(
             Rect.fromLTWH(cx, cy, 2, cellHeight),
             Paint()..color = cursorColor,
           );
-        case GhosttyRenderStateCursorVisualStyle
-            .GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_UNDERLINE:
+        case GhosttyCursorStyle.GHOSTTY_CURSOR_STYLE_UNDERLINE:
           canvas.drawRect(
             Rect.fromLTWH(cx, cy + cellHeight - 2, cursorWidth, 2),
             Paint()..color = cursorColor,
           );
-        case GhosttyRenderStateCursorVisualStyle
-            .GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BLOCK_HOLLOW:
+        case GhosttyCursorStyle.GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW:
           final rect = Rect.fromLTWH(
             cx,
             cy,
@@ -140,8 +134,7 @@ class TerminalSnapshotPainter extends CustomPainter {
               ..style = PaintingStyle.stroke
               ..strokeWidth = 1,
           );
-        case GhosttyRenderStateCursorVisualStyle
-            .GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_MAX_VALUE:
+        case GhosttyCursorStyle.GHOSTTY_CURSOR_STYLE_MAX_VALUE:
           break;
       }
     }
