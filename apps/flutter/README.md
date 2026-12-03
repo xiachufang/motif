@@ -11,7 +11,7 @@ six platforms. All code here is written by AI.
 
 ## Requirements
 
-- **Flutter SDK**
+- **Flutter 3.50.1** with Dart 3.14.0
 - **Zig 0.17.0** — required to build the libghostty native/WASM engine
 - **Xcode Command Line Tools** — for macOS/iOS builds
 - Platform SDKs as needed (Android NDK 28 + JDK 17 for Android; a Linux/Windows

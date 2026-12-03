@@ -70,7 +70,7 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.44.4'
+          flutter-version: '3.50.1'
           channel: stable
       - uses: dtolnay/rust-toolchain@1.95
       - uses: actions/setup-go@v5

@@ -66,8 +66,8 @@ cd "$CI_PRIMARY_REPOSITORY_PATH/apps/flutter" # change working directory to the 
 
 # Install Flutter using git. rm -rf first so a retry after a partial clone starts
 # clean (git clone refuses a non-empty target).
-retry sh -c 'rm -rf "$HOME/flutter" && git clone https://github.com/flutter/flutter.git --depth 1 -b stable "$HOME/flutter"'
-export PATH="/opt/homebrew/opt/zig/bin:$PATH:$HOME/flutter/bin"
+retry sh -c 'rm -rf "$HOME/flutter" && git clone https://github.com/flutter/flutter.git --depth 1 -b 3.50.1 "$HOME/flutter"'
+export PATH="/opt/homebrew/opt/zig/bin:$HOME/flutter/bin:$PATH"
 export LDFLAGS="-L/opt/homebrew/opt/zig/lib"
 
 # Install Flutter artifacts for iOS.
@@ -76,10 +76,7 @@ retry flutter precache --ios
 # Install Flutter dependencies.
 retry flutter pub get
 
-# Generate the ephemeral Xcode config + SPM package + FlutterInputs/Outputs.xcfilelist.
-# `flutter pub get` alone does NOT create these (they live in ios/Flutter/ephemeral,
-# which is gitignored), so `xcodebuild archive` would fail with
-# "Unable to load contents of file list: .../FlutterInputs.xcfilelist".
+# Generate the Xcode build settings and SwiftPM packages for the archive.
 retry flutter build ios --config-only --no-codesign --release
 
 # Warm zig's global package cache for the ghostty native build. During

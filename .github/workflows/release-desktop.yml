@@ -61,6 +61,7 @@ jobs:
       # and libtailscale with Go.
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.50.1'
           channel: stable
       - uses: dtolnay/rust-toolchain@1.95        # matches rust-toolchain.toml
       - uses: actions/setup-go@v5
