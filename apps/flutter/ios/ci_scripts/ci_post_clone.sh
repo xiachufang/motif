@@ -28,10 +28,12 @@ retry() {
 # (via `flutter build --config-only` below). Xcode Cloud doesn't run the GHA
 # version-check, so mirror it here and fail before the long archive if the tag
 # and pubspec disagree — otherwise you ship a build labelled one version that
-# reports another. Pre-release/CI suffixes are ignored (v1.0.0-rc1 == 1.0.0);
+# reports another. The ios/ prefix triggers an iOS-only repair build. Pre-release
+# and CI suffixes are ignored (v1.0.0-rc1 == 1.0.0);
 # the build number (+N) is not in the tag and not checked.
 if [ -n "$CI_TAG" ]; then
-  tag_base="${CI_TAG#v}"
+  tag_base="${CI_TAG#ios/}"
+  tag_base="${tag_base#v}"
   tag_base="${tag_base%%-*}"
   pubspec="$(awk '/^version:/ {print $2; exit}' "$CI_PRIMARY_REPOSITORY_PATH/apps/flutter/pubspec.yaml")"
   pubspec="${pubspec%%+*}"
