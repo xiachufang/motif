@@ -1,12 +1,17 @@
 name: release-android
 
 # Build the installable arm64 Android APK and append it to the GitHub Release
-# created for the pushed tag. Manual runs keep the APK as an Actions artifact
-# so the release build can be tested without publishing it.
+# created for the pushed tag. A manual run can publish a repaired APK for an
+# existing tag or keep the APK as an Actions artifact for a dry run.
 on:
   push:
     tags: ['v*']
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing tag to repair and publish (for example v1.0.95)
+        required: false
+        type: string
 
 concurrency:
   group: release-android-${{ github.ref }}
@@ -29,6 +34,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Assert repair tag matches pubspec version
+        if: inputs.release_tag != ''
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          version="$(awk '/^version:/ {split($2, parts, "+"); print parts[1]; exit}' pubspec.yaml)"
+          test "$RELEASE_TAG" = "v$version"
 
       # The Flutter native-asset hook builds Ghostty with Zig and libtailscale
       # with Go. Android Gradle Plugin 9 requires JDK 17 or newer.
@@ -87,9 +101,9 @@ jobs:
       # This create-or-update operation appends the APK to the same Release as
       # the desktop, macOS, and motifd release workflows.
       - name: Publish to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
           files: dist/release/*.apk
           fail_on_unmatched_files: true
