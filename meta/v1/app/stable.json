@@ -11,14 +11,14 @@
       "version": "1.0.96"
     },
     "macos-arm64": {
-      "file": "Motif-v1.0.95-notarized.dmg",
-      "publishedAt": "2026-12-03T07:08:02Z",
-      "releasePage": "https://github.com/xiachufang/motif/releases/tag/v1.0.95",
-      "sha256": "cdc6172d16ef83c83f36ce90fdd2133e619251703d85b142ec33c3b3920a83da",
-      "size": 40965926,
-      "tag": "v1.0.95",
-      "url": "https://github.com/xiachufang/motif/releases/download/v1.0.95/Motif-v1.0.95-notarized.dmg",
-      "version": "1.0.95"
+      "file": "Motif-v1.0.96-notarized.dmg",
+      "publishedAt": "2026-12-17T03:45:47Z",
+      "releasePage": "https://github.com/xiachufang/motif/releases/tag/v1.0.96",
+      "sha256": "9386e42d9650ba6542c31343855696f07f38ee84bde9e1e9a1ed7cab6eee7937",
+      "size": 40966969,
+      "tag": "v1.0.96",
+      "url": "https://github.com/xiachufang/motif/releases/download/v1.0.96/Motif-v1.0.96-notarized.dmg",
+      "version": "1.0.96"
     },
     "windows-x86_64": {
       "file": "Motif-flutter-1.0.96-79-windows-x86_64.tar.gz",
@@ -34,5 +34,5 @@
   "channel": "stable",
   "product": "app",
   "schema": 1,
-  "updatedAt": "2026-12-17T03:37:46Z"
+  "updatedAt": "2026-12-17T03:45:47Z"
 }
