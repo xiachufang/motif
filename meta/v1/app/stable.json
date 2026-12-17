@@ -1,14 +1,14 @@
 {
   "assets": {
     "linux-x86_64": {
-      "file": "Motif-flutter-1.0.95-78-linux-x86_64.tar.gz",
-      "publishedAt": "2026-12-03T07:02:30Z",
-      "releasePage": "https://github.com/xiachufang/motif/releases/tag/v1.0.95",
-      "sha256": "449854cff58cc1b47c475bb050c211d29130e95df432a93b13c07b9b551baa96",
-      "size": 50545346,
-      "tag": "v1.0.95",
-      "url": "https://github.com/xiachufang/motif/releases/download/v1.0.95/Motif-flutter-1.0.95-78-linux-x86_64.tar.gz",
-      "version": "1.0.95"
+      "file": "Motif-flutter-1.0.96-79-linux-x86_64.tar.gz",
+      "publishedAt": "2026-12-17T03:36:28Z",
+      "releasePage": "https://github.com/xiachufang/motif/releases/tag/v1.0.96",
+      "sha256": "69b3e2cf234cdbfbdb0eaa602f3f82242a572318b9d89268d7b559aa01185591",
+      "size": 50553723,
+      "tag": "v1.0.96",
+      "url": "https://github.com/xiachufang/motif/releases/download/v1.0.96/Motif-flutter-1.0.96-79-linux-x86_64.tar.gz",
+      "version": "1.0.96"
     },
     "macos-arm64": {
       "file": "Motif-v1.0.95-notarized.dmg",
@@ -34,5 +34,5 @@
   "channel": "stable",
   "product": "app",
   "schema": 1,
-  "updatedAt": "2026-12-03T07:09:26Z"
+  "updatedAt": "2026-12-17T03:36:28Z"
 }
