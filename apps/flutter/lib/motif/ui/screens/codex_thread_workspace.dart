@@ -29,6 +29,7 @@ import '../widgets/codex_markdown.dart';
 import '../widgets/codex_motion.dart';
 import '../widgets/codex_subagent_activity.dart';
 import '../widgets/codex_turn_activity.dart';
+import '../widgets/motif_form.dart';
 import '../widgets/observation_select.dart';
 import '../widgets/top_toast.dart';
 
@@ -602,14 +603,47 @@ class _CodexThreadWorkspaceState extends State<CodexThreadWorkspace>
   Future<void> _pickImages() async {
     try {
       final files = _isMobilePlatform
-          ? await image_picker.ImagePicker().pickMultiImage(
-              requestFullMetadata: false,
-            )
+          ? await _pickMobileImages()
           : await openFiles(acceptedTypeGroups: const [_imageTypes]);
       await _addFiles(files, CodexAttachmentKind.image);
     } catch (error) {
       if (mounted) showMotifToast(context, 'Could not select images: $error');
     }
+  }
+
+  Future<List<XFile>> _pickMobileImages() async {
+    final source = await showAdaptiveModal<image_picker.ImageSource>(
+      context,
+      builder: (context) => AdaptiveModal(
+        title: 'Add images',
+        content: MotifSection(
+          children: [
+            MotifSectionRow(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: 'Photo library',
+              onTap: () =>
+                  Navigator.pop(context, image_picker.ImageSource.gallery),
+            ),
+            MotifSectionRow(
+              leading: const Icon(Icons.camera_alt_outlined),
+              title: 'Camera',
+              onTap: () =>
+                  Navigator.pop(context, image_picker.ImageSource.camera),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || source == null) return const [];
+    final picker = image_picker.ImagePicker();
+    if (source == image_picker.ImageSource.gallery) {
+      return picker.pickMultiImage(requestFullMetadata: false);
+    }
+    final photo = await picker.pickImage(
+      source: source,
+      requestFullMetadata: false,
+    );
+    return [?photo];
   }
 
   Future<void> _pickFiles() async {
@@ -2282,84 +2316,115 @@ class _UserMessage extends StatelessWidget {
     final remoteImages = parsed.remoteImages
         .where((image) => image.url != null)
         .toList();
-    final hasMessage =
-        parsed.text.isNotEmpty ||
-        localImages.isNotEmpty ||
-        remoteImages.isNotEmpty;
+    final hasLabels = parsed.blocks.any(
+      (block) => block is CodexUserLabeledText,
+    );
+    final browser = parsed.responseAnnotations.any(
+      (a) => a.browserMarker != null,
+    );
+    final hasImages = localImages.isNotEmpty || remoteImages.isNotEmpty;
+    final comments = parsed.responseAnnotations
+        .map((annotation) => annotation.annotation)
+        .whereType<String>()
+        .toList();
+    final images = Wrap(
+      alignment: WrapAlignment.end,
+      spacing: MotifSpacing.sm,
+      runSpacing: MotifSpacing.sm,
+      children: [
+        for (final image in localImages)
+          _RemoteImage(
+            state: state,
+            path: image.path,
+            compact: browser,
+            onTap: onOpenImage == null ? null : () => onOpenImage!(image.path),
+          ),
+        for (final image in remoteImages)
+          GestureDetector(
+            key: ValueKey('codex-user-remote-image-${image.url}'),
+            onTap: onOpenImage == null ? null : () => onOpenImage!(image.url!),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(
+                browser ? MotifRadius.sm : MotifRadius.xs,
+              ),
+              child: _RemoteUrlImage(
+                url: image.url!,
+                width: browser ? 80 : 160,
+                height: browser ? 80 : 120,
+              ),
+            ),
+          ),
+      ],
+    );
     return Align(
       alignment: Alignment.centerRight,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 680),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,
+          spacing: MotifSpacing.sm,
           children: [
-            if (parsed.responseAnnotations.isNotEmpty) ...[
-              _ResponseAnnotationsButton(
-                messageId: item.id,
-                annotations: parsed.responseAnnotations,
-              ),
-              if (hasMessage) const SizedBox(height: MotifSpacing.sm),
-            ],
-            if (hasMessage)
+            if (hasImages) images,
+            if (comments.isNotEmpty || parsed.blocks.isNotEmpty)
               DecoratedBox(
                 key: ValueKey('codex-user-message-${item.id}'),
                 decoration: BoxDecoration(
                   color: c.subtleFill,
-                  borderRadius: BorderRadius.circular(MotifRadius.md),
+                  borderRadius: BorderRadius.circular(
+                    hasLabels ? MotifRadius.xl : MotifRadius.md,
+                  ),
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.all(MotifSpacing.md),
+                  padding: hasLabels
+                      ? const EdgeInsets.symmetric(
+                          horizontal: MotifSpacing.lg,
+                          vertical: MotifSpacing.md,
+                        )
+                      : const EdgeInsets.all(MotifSpacing.md),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: MotifSpacing.sm,
                     children: [
-                      if (localImages.isNotEmpty || remoteImages.isNotEmpty)
-                        Wrap(
-                          spacing: MotifSpacing.sm,
-                          runSpacing: MotifSpacing.sm,
-                          children: [
-                            for (final image in localImages)
-                              _RemoteImage(
-                                state: state,
-                                path: image.path,
-                                onTap: onOpenImage == null
-                                    ? null
-                                    : () => onOpenImage!(image.path),
-                              ),
-                            for (final image in remoteImages)
-                              GestureDetector(
-                                key: ValueKey(
-                                  'codex-user-remote-image-${image.url}',
-                                ),
-                                onTap: onOpenImage == null
-                                    ? null
-                                    : () => onOpenImage!(image.url!),
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(
-                                    MotifRadius.xs,
-                                  ),
-                                  child: _RemoteUrlImage(
-                                    url: image.url!,
-                                    width: 160,
-                                    height: 120,
-                                    fit: BoxFit.cover,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      if (parsed.text.isNotEmpty) ...[
-                        if (localImages.isNotEmpty || remoteImages.isNotEmpty)
-                          const SizedBox(height: MotifSpacing.sm),
-                        CodexMarkdown(
-                          parsed.text,
-                          fitContent: true,
+                      for (final comment in comments)
+                        Text(
+                          comment,
                           style: CodexType.body.copyWith(color: c.textPrimary),
-                          onTapFileLink: onOpenFile == null
-                              ? null
-                              : (href) =>
-                                    _openMarkdownFile(state, onOpenFile!, href),
                         ),
-                      ],
+                      for (final block in parsed.blocks)
+                        switch (block) {
+                          CodexUserLabeledText() => Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                block.label,
+                                style: CodexType.body.copyWith(
+                                  color: c.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(height: MotifSpacing.sm),
+                              Text(
+                                block.value,
+                                style: CodexType.body.copyWith(
+                                  color: c.textPrimary,
+                                ),
+                              ),
+                            ],
+                          ),
+                          CodexUserMarkdown() => CodexMarkdown(
+                            block.text,
+                            fitContent: true,
+                            style: CodexType.body.copyWith(
+                              color: c.textPrimary,
+                            ),
+                            onTapFileLink: onOpenFile == null
+                                ? null
+                                : (href) => _openMarkdownFile(
+                                    state,
+                                    onOpenFile!,
+                                    href,
+                                  ),
+                          ),
+                        },
                     ],
                   ),
                 ),
@@ -2371,175 +2436,45 @@ class _UserMessage extends StatelessWidget {
   }
 }
 
-class _ResponseAnnotationsButton extends StatelessWidget {
-  const _ResponseAnnotationsButton({
-    required this.messageId,
-    required this.annotations,
-  });
-
-  final String messageId;
-  final List<CodexResponseAnnotation> annotations;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.motif;
-    final label = _annotationCountLabel(annotations.length);
-    return Tooltip(
-      message: 'View $label',
-      child: Material(
-        color: c.surface,
-        shape: RoundedRectangleBorder(
-          side: BorderSide(color: c.border),
-          borderRadius: BorderRadius.circular(MotifRadius.pill),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: ValueKey('codex-user-annotations-$messageId'),
-          onTap: () => unawaited(
-            showAdaptiveModal<void>(
-              context,
-              builder: (_) =>
-                  _ResponseAnnotationsModal(annotations: annotations),
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: MotifSpacing.md,
-              vertical: MotifSpacing.sm,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.speaker_notes_outlined,
-                  size: MotifIconSize.sm,
-                  color: c.textTertiary,
-                ),
-                const SizedBox(width: MotifSpacing.sm),
-                Text(
-                  label,
-                  style: MotifType.body.copyWith(color: c.textPrimary),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ResponseAnnotationsModal extends StatelessWidget {
-  const _ResponseAnnotationsModal({required this.annotations});
-
-  final List<CodexResponseAnnotation> annotations;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.motif;
-    return AdaptiveModal(
-      key: const ValueKey('codex-response-annotations-modal'),
-      title: _annotationCountLabel(annotations.length),
-      content: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var index = 0; index < annotations.length; index++) ...[
-            if (index > 0) const SizedBox(height: MotifSpacing.xl),
-            if (annotations.length > 1) ...[
-              Text(
-                'Annotation ${index + 1}',
-                style: MotifType.headline.copyWith(color: c.textPrimary),
-              ),
-              const SizedBox(height: MotifSpacing.sm),
-            ],
-            _ResponseAnnotationCard(
-              key: ValueKey('codex-response-annotation-$index'),
-              annotation: annotations[index],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _ResponseAnnotationCard extends StatelessWidget {
-  const _ResponseAnnotationCard({required this.annotation, super.key});
-
-  final CodexResponseAnnotation annotation;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.motif;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'SELECTED RESPONSE',
-          style: MotifType.overline.copyWith(color: c.textTertiary),
-        ),
-        const SizedBox(height: MotifSpacing.xs),
-        Container(
-          padding: const EdgeInsets.all(MotifSpacing.md),
-          decoration: BoxDecoration(
-            color: c.subtleFill,
-            borderRadius: BorderRadius.circular(MotifRadius.sm),
-          ),
-          child: Text(
-            annotation.text,
-            style: CodexType.body.copyWith(color: c.textPrimary, height: 1.45),
-          ),
-        ),
-        if (annotation.annotation case final comment?) ...[
-          const SizedBox(height: MotifSpacing.lg),
-          Text(
-            'COMMENT',
-            style: MotifType.overline.copyWith(color: c.textTertiary),
-          ),
-          const SizedBox(height: MotifSpacing.xs),
-          Text(
-            comment,
-            style: CodexType.body.copyWith(color: c.textPrimary, height: 1.45),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-String _annotationCountLabel(int count) =>
-    '$count ${count == 1 ? 'annotation' : 'annotations'}';
-
 class _RemoteImage extends StatelessWidget {
-  const _RemoteImage({required this.state, required this.path, this.onTap});
+  const _RemoteImage({
+    required this.state,
+    required this.path,
+    this.onTap,
+    this.compact = false,
+  });
 
   final CodexConversationState state;
   final String path;
+  final bool compact;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
+    final double width = compact ? 80 : 160;
+    final double height = compact ? 80 : 120;
     return FutureBuilder(
       future: state.readRemoteFile(path),
       builder: (context, snapshot) {
         if (!snapshot.hasData) {
-          return const SizedBox(
-            width: 160,
-            height: 120,
-            child: Center(child: CircularProgressIndicator()),
+          return SizedBox(
+            width: width,
+            height: height,
+            child: const Center(child: CircularProgressIndicator()),
           );
         }
         return GestureDetector(
           key: ValueKey('codex-user-local-image-$path'),
           onTap: onTap,
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(MotifRadius.xs),
+            borderRadius: BorderRadius.circular(
+              compact ? MotifRadius.sm : MotifRadius.xs,
+            ),
             child: Image.memory(
               snapshot.data!,
-              width: 160,
-              height: 120,
-              cacheWidth: _imageCacheExtent(context, 160),
-              cacheHeight: _imageCacheExtent(context, 120),
+              width: width,
+              height: height,
+              cacheWidth: _imageCacheExtent(context, width),
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) =>
                   const Icon(Icons.broken_image_outlined),
@@ -2574,7 +2509,7 @@ class _CodexMarkdownImage extends StatelessWidget {
           );
     if (path == null) return const Icon(Icons.broken_image_outlined);
     final image = remote
-        ? _RemoteUrlImage(url: path, height: 160, fit: BoxFit.contain)
+        ? _RemoteUrlImage(url: path, height: 160)
         : FutureBuilder<Uint8List>(
             future: state.readRemoteFile(path),
             builder: (context, snapshot) {
@@ -2585,7 +2520,7 @@ class _CodexMarkdownImage extends StatelessWidget {
                 snapshot.data!,
                 height: 160,
                 cacheHeight: _imageCacheExtent(context, 160),
-                fit: BoxFit.contain,
+                fit: BoxFit.cover,
                 errorBuilder: (_, _, _) =>
                     const Icon(Icons.broken_image_outlined),
               );
@@ -2604,42 +2539,56 @@ class _CodexMarkdownImage extends StatelessWidget {
   }
 }
 
-class _RemoteUrlImage extends StatelessWidget {
-  const _RemoteUrlImage({required this.url, this.width, this.height, this.fit});
+class _RemoteUrlImage extends StatefulWidget {
+  const _RemoteUrlImage({required this.url, this.width, required this.height});
 
   final String url;
   final double? width;
-  final double? height;
-  final BoxFit? fit;
+  final double height;
+
+  @override
+  State<_RemoteUrlImage> createState() => _RemoteUrlImageState();
+}
+
+class _RemoteUrlImageState extends State<_RemoteUrlImage> {
+  // MemoryImage keys its cache by byte identity. Keep it stable across polling.
+  late Uint8List? _bytes = Uri.tryParse(widget.url)?.data?.contentAsBytes();
+
+  @override
+  void didUpdateWidget(_RemoteUrlImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.url != oldWidget.url) {
+      _bytes = Uri.tryParse(widget.url)?.data?.contentAsBytes();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final cacheWidth = width == null
+    final width = widget.width;
+    final height = widget.height;
+    final cacheWidth = width == null ? null : _imageCacheExtent(context, width);
+    // Decode along one axis so cover crops the original aspect ratio.
+    final cacheHeight = width != null
         ? null
-        : _imageCacheExtent(context, width!);
-    final cacheHeight = height == null
-        ? null
-        : _imageCacheExtent(context, height!);
-    final uri = Uri.tryParse(url);
-    final data = uri?.data;
-    if (data != null) {
+        : _imageCacheExtent(context, height);
+    if (_bytes case final bytes?) {
       return Image.memory(
-        data.contentAsBytes(),
+        bytes,
         width: width,
         height: height,
         cacheWidth: cacheWidth,
         cacheHeight: cacheHeight,
-        fit: fit,
+        fit: BoxFit.cover,
         errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
       );
     }
     return Image.network(
-      url,
+      widget.url,
       width: width,
       height: height,
       cacheWidth: cacheWidth,
       cacheHeight: cacheHeight,
-      fit: fit,
+      fit: BoxFit.cover,
       errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
     );
   }
@@ -3930,9 +3879,25 @@ class _ComposerAddButton extends StatelessWidget {
   final VoidCallback onToggleGoal;
   final VoidCallback onTogglePlan;
 
+  static const _itemHeight = 40.0;
+  static const _internalPlugins = {'codex-app-tools', 'unified-computer-use'};
+
+  static bool _showPlugin(CodexPluginSummary plugin) =>
+      !_internalPlugins.contains(plugin.name) ||
+      (plugin.interfaceValue?.displayName?.trim().isNotEmpty ?? false);
+
   @override
   Widget build(BuildContext context) {
+    final availableHeight =
+        MediaQuery.sizeOf(context).height -
+        MediaQuery.paddingOf(context).vertical -
+        MediaQuery.viewInsetsOf(context).vertical;
     return PopupMenuButton<String>(
+      constraints: BoxConstraints(
+        minWidth: 112,
+        maxWidth: 280,
+        maxHeight: (availableHeight * 0.6).clamp(0.0, 420.0).toDouble(),
+      ),
       key: const ValueKey('codex-add-menu'),
       tooltip: 'Add',
       icon: const Icon(Icons.add),
@@ -3945,9 +3910,9 @@ class _ComposerAddButton extends StatelessWidget {
           state.setQueueing(!state.queueMessagesWhileActive);
         }
         if (value.startsWith('plugin:')) {
-          final index = int.tryParse(value.substring('plugin:'.length));
-          if (index != null && index < state.plugins.length) {
-            final plugin = state.plugins[index];
+          final id = value.substring('plugin:'.length);
+          final plugin = state.plugins.where((p) => p.id == id).firstOrNull;
+          if (plugin != null) {
             onAddReference(
               CodexComposerReference(
                 kind: CodexComposerReferenceKind.plugin,
@@ -3958,80 +3923,94 @@ class _ComposerAddButton extends StatelessWidget {
           }
         }
       },
-      itemBuilder: (_) => [
-        const PopupMenuItem(enabled: false, child: Text('Add')),
-        const PopupMenuItem(
-          value: 'file',
-          child: _ComposerMenuRow(
-            icon: Icons.attach_file_rounded,
-            label: 'Files and folders',
-          ),
-        ),
-        const PopupMenuItem(
-          value: 'image',
-          child: _ComposerMenuRow(icon: Icons.image_outlined, label: 'Images'),
-        ),
-        if (state.supports(CodexConversationFeature.goals))
-          PopupMenuItem(
-            key: const ValueKey('codex-add-goal'),
-            value: 'goal',
-            child: _ComposerMenuRow(
-              icon: Icons.track_changes_rounded,
-              label: 'Goal',
-              description: state.goal == null
-                  ? state.goalModeEnabled
-                        ? 'Turn goal mode off'
-                        : 'Set a goal to keep pursuing'
-                  : state.goal!.objective,
-              selected: state.goalModeEnabled,
-            ),
-          ),
-        PopupMenuItem(
-          key: const ValueKey('codex-add-plan'),
-          value: 'plan',
-          child: _ComposerMenuRow(
-            icon: Icons.lightbulb_outline_rounded,
-            label: 'Plan mode',
-            description: state.planModeEnabled
-                ? 'Turn plan mode off'
-                : 'Turn plan mode on',
-            selected: state.planModeEnabled,
-          ),
-        ),
-        if (state.supportsMessageQueue)
-          PopupMenuItem(
-            key: const ValueKey('codex-toggle-queue'),
-            value: 'queue',
-            child: _ComposerMenuRow(
-              icon: Icons.low_priority_rounded,
-              label: 'Queue messages',
-              description: 'Send new messages after the current turn',
-              selected: state.queueMessagesWhileActive,
-            ),
-          ),
-        const PopupMenuItem(enabled: false, child: Text('Plugins')),
-        if (state.plugins.isEmpty)
+      itemBuilder: (_) {
+        final plugins = state.plugins.where(_showPlugin).toList();
+        return [
+          const PopupMenuItem(height: 32, enabled: false, child: Text('Add')),
           const PopupMenuItem(
-            enabled: false,
+            height: _itemHeight,
+            value: 'file',
             child: _ComposerMenuRow(
-              icon: Icons.extension_outlined,
-              label: 'No plugins available',
+              icon: Icons.attach_file_rounded,
+              label: 'Files and folders',
             ),
           ),
-        for (var index = 0; index < state.plugins.length; index++)
+          const PopupMenuItem(
+            height: _itemHeight,
+            value: 'image',
+            child: _ComposerMenuRow(
+              icon: Icons.image_outlined,
+              label: 'Images',
+            ),
+          ),
+          if (state.supports(CodexConversationFeature.goals))
+            PopupMenuItem(
+              height: _itemHeight,
+              key: const ValueKey('codex-add-goal'),
+              value: 'goal',
+              child: _ComposerMenuRow(
+                icon: Icons.track_changes_rounded,
+                label: 'Goal',
+                description: state.goal == null
+                    ? state.goalModeEnabled
+                          ? 'Turn goal mode off'
+                          : 'Set a goal to keep pursuing'
+                    : state.goal!.objective,
+                selected: state.goalModeEnabled,
+              ),
+            ),
           PopupMenuItem(
-            key: ValueKey('codex-add-plugin-$index'),
-            value: 'plugin:$index',
+            height: _itemHeight,
+            key: const ValueKey('codex-add-plan'),
+            value: 'plan',
             child: _ComposerMenuRow(
-              icon: Icons.extension_outlined,
-              label:
-                  state.plugins[index].interfaceValue?.displayName ??
-                  state.plugins[index].name,
-              description:
-                  state.plugins[index].interfaceValue?.shortDescription,
+              icon: Icons.lightbulb_outline_rounded,
+              label: 'Plan mode',
+              description: state.planModeEnabled
+                  ? 'Turn plan mode off'
+                  : 'Turn plan mode on',
+              selected: state.planModeEnabled,
             ),
           ),
-      ],
+          if (state.supportsMessageQueue)
+            PopupMenuItem(
+              height: _itemHeight,
+              key: const ValueKey('codex-toggle-queue'),
+              value: 'queue',
+              child: _ComposerMenuRow(
+                icon: Icons.low_priority_rounded,
+                label: 'Queue messages',
+                description: 'Send new messages after the current turn',
+                selected: state.queueMessagesWhileActive,
+              ),
+            ),
+          const PopupMenuItem(
+            height: 32,
+            enabled: false,
+            child: Text('Plugins'),
+          ),
+          if (plugins.isEmpty)
+            const PopupMenuItem(
+              height: _itemHeight,
+              enabled: false,
+              child: _ComposerMenuRow(
+                icon: Icons.extension_outlined,
+                label: 'No plugins available',
+              ),
+            ),
+          for (final (index, plugin) in plugins.indexed)
+            PopupMenuItem(
+              height: _itemHeight,
+              key: ValueKey('codex-add-plugin-$index'),
+              value: 'plugin:${plugin.id}',
+              child: _ComposerMenuRow(
+                icon: Icons.extension_outlined,
+                label: plugin.interfaceValue?.displayName ?? plugin.name,
+                description: plugin.interfaceValue?.shortDescription,
+              ),
+            ),
+        ];
+      },
     );
   }
 }

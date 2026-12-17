@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_observation/flutter_observation.dart';
 
@@ -14,6 +16,29 @@ bool _sameIdentities<T>(List<T> current, List<T> next) {
   if (current.length != next.length) return false;
   for (var index = 0; index < current.length; index++) {
     if (!identical(current[index], next[index])) return false;
+  }
+  return true;
+}
+
+// Protocol models are freshly decoded on every poll and use identity equality.
+const _sameData = DeepCollectionEquality();
+
+bool _sameQueue(
+  List<CodexQueuedMessage> current,
+  List<CodexQueuedMessage> next,
+) {
+  if (current.length != next.length) return false;
+  for (var i = 0; i < current.length; i++) {
+    final a = current[i];
+    final b = next[i];
+    if (a.id != b.id ||
+        a.text != b.text ||
+        !_sameData.equals(
+          CodexJson.encode(a.serverInput),
+          CodexJson.encode(b.serverInput),
+        )) {
+      return false;
+    }
   }
   return true;
 }
@@ -977,7 +1002,8 @@ class CodexConversationState extends ChangeNotifier {
         .toList(growable: false);
   }
 
-  void _mergeHistoryItemPages(CodexHistoryPage history) {
+  bool _mergeHistoryItemPages(CodexHistoryPage history) {
+    var changed = false;
     for (final turn in history.turns.data) {
       final response = history.itemPages[turn.id];
       if (response == null || !_summaryTurnIds.contains(turn.id)) continue;
@@ -985,6 +1011,7 @@ class CodexConversationState extends ChangeNotifier {
         turn.id,
         () => _CodexTurnItemPageState(summaryItems: turn.items),
       );
+      final previous = (page.started, page.nextCursor, page.error);
       final incoming = response.data
           .where((entry) => entry.turnId == turn.id)
           .map((entry) => entry.item)
@@ -1008,7 +1035,11 @@ class CodexConversationState extends ChangeNotifier {
         ..items = _mergeThreadItems(page.items, incoming, prepend: false)
         ..started = true
         ..error = null;
+      if (previous != (page.started, page.nextCursor, page.error)) {
+        changed = true;
+      }
     }
+    return changed;
   }
 
   /// Loads one user-requested page of full items for a single persisted turn.
@@ -1176,7 +1207,7 @@ class CodexConversationState extends ChangeNotifier {
           )
           .map((turn) => turn.id),
     );
-    _mergeHistoryItemPages(history);
+    final pagesChanged = _mergeHistoryItemPages(history);
     final firstOverlap = turns.indexWhere(
       (turn) => recentIds.contains(turn.id),
     );
@@ -1197,12 +1228,38 @@ class CodexConversationState extends ChangeNotifier {
     final deduplicated = merged
         .where((turn) => seen.add(turn.id))
         .toList(growable: false);
-    final refreshed = codexThreadWithTurns(thread, deduplicated);
-    _threads[thread.id] = refreshed;
-    selectedThread = refreshed;
-    turns = deduplicated;
+    final pagination = (
+      _turnPaginationThreadId,
+      _olderTurnsCursor,
+      olderTurnsError,
+    );
     if (firstOverlap <= 0) {
       _setTurnPagination(thread.id, history.turns.nextCursor);
+    }
+    // Compare the merged history, not the incoming page: local streaming items
+    // and previously loaded pages can differ from the server's summary.
+    final sameTurns =
+        turns.length == deduplicated.length &&
+        turns.asMap().entries.every((entry) {
+          final next = deduplicated[entry.key];
+          return identical(entry.value, next) ||
+              _sameData.equals(entry.value.toJson(), next.toJson());
+        });
+    final sameThread =
+        sameTurns &&
+        _sameData.equals(
+          selectedThread!.toJson()..remove('turns'),
+          thread.toJson()..remove('turns'),
+        );
+    if (!sameThread) {
+      if (!sameTurns) turns = deduplicated;
+      final refreshed = codexThreadWithTurns(thread, turns);
+      _threads[thread.id] = refreshed;
+      selectedThread = refreshed;
+    } else if (!pagesChanged &&
+        pagination ==
+            (_turnPaginationThreadId, _olderTurnsCursor, olderTurnsError)) {
+      return;
     }
     _notify();
   }
@@ -2138,6 +2195,7 @@ class CodexConversationState extends ChangeNotifier {
     final generation = ++_queueLoadGeneration;
     final epoch = _connectionGeneration;
     if (thread.ephemeral) {
+      if (queuedMessages.isEmpty && !queueLoading && queueError == null) return;
       queuedMessages = const [];
       queueLoading = false;
       queueError = null;
@@ -2148,6 +2206,8 @@ class CodexConversationState extends ChangeNotifier {
       queueLoading = true;
       _notify();
     }
+    final previousError = queueError;
+    var changed = false;
     try {
       final messages = <CodexQueuedMessage>[];
       final cursors = <String>{};
@@ -2172,7 +2232,10 @@ class CodexConversationState extends ChangeNotifier {
         }
         cursor = next;
       }
-      queuedMessages = List.unmodifiable(messages);
+      if (!_sameQueue(queuedMessages, messages)) {
+        queuedMessages = List.unmodifiable(messages);
+        changed = true;
+      }
       queueError = null;
     } catch (error) {
       if (_queueContextIsCurrent(thread.id, epoch) &&
@@ -2182,8 +2245,10 @@ class CodexConversationState extends ChangeNotifier {
     } finally {
       if (_queueContextIsCurrent(thread.id, epoch) &&
           generation == _queueLoadGeneration) {
+        final shouldNotify =
+            changed || queueLoading || previousError != queueError;
         queueLoading = false;
-        _notify();
+        if (shouldNotify) _notify();
       }
     }
   }

@@ -32,6 +32,7 @@ dependencies:
   flutter:
     sdk: flutter
   characters: ^1.4.1
+  collection: ^1.19.1
   cupertino_icons: ^1.0.8
   ffi: ^2.1.0
   code_assets: ^1.0.0

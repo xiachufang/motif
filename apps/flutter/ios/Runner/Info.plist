@@ -33,7 +33,7 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Motif uses your photo library to attach images to terminal and Codex input.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Motif uses the camera to scan a server's pairing QR code.</string>
+	<string>Motif uses the camera to take photos for Codex messages and scan server pairing QR codes.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

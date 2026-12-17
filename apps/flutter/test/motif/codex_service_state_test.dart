@@ -1007,6 +1007,92 @@ void main() {
     }
   });
 
+  test(
+    'snapshot polling preserves unchanged history and notifies on changes',
+    () async {
+      final state = CodexConversationState(
+        serverId: 'server',
+        connection: FakeCodexClient(pages: const {}),
+      );
+      addTearDown(state.close);
+      CodexHistoryPage history(String text, {String? cursor}) =>
+          CodexHistoryPage(
+            turns: CodexThreadTurnsListResponse(
+              nextCursor: cursor,
+              data: [
+                CodexTurn(
+                  id: 'turn',
+                  status: CodexTurnStatus.completed,
+                  items: [
+                    CodexAgentMessageThreadItem(id: 'message', text: text),
+                  ],
+                ),
+              ],
+            ),
+          );
+      state.openHydratedConversation(thread('a'), history('old'));
+      final original = state.turns;
+      var notifications = 0;
+      state.addListener(() => notifications++);
+      state.refreshPersistedSnapshot(thread('a'), history('old'));
+      expect(notifications, 0);
+      expect(state.turns, same(original));
+      state.refreshPersistedSnapshot(thread('a'), history('new'));
+      expect(notifications, 1);
+      expect(
+        (state.turns.single.items.single as CodexAgentMessageThreadItem).text,
+        'new',
+      );
+      state.refreshPersistedSnapshot(
+        thread('a'),
+        history('new', cursor: 'older'),
+      );
+      expect(state.hasOlderTurns, isTrue);
+      expect(notifications, 2);
+      state.refreshPersistedSnapshot(
+        thread('a', updatedAt: 2),
+        history('new', cursor: 'older'),
+      );
+      expect(notifications, 3);
+      expect(state.selectedThread!.updatedAt, 2);
+    },
+  );
+
+  test(
+    'background queue polling notifies only on content or error changes',
+    () async {
+      final client = FakeCodexClient(pages: const {});
+      final state = CodexConversationState(
+        serverId: 'server',
+        connection: client,
+      )..selectedThread = thread('a');
+      addTearDown(state.close);
+      var notifications = 0;
+      state.addListener(() => notifications++);
+      Future<void> poll() => state.refreshQueue(showLoading: false);
+      await poll();
+      expect(notifications, 0);
+      client.serverQueues['a'] = [queueItem('one', 'old')];
+      await poll();
+      final original = state.queuedMessages;
+      client.serverQueues['a'] = [queueItem('one', 'old')];
+      await poll();
+      expect(state.queuedMessages, same(original));
+      expect(notifications, 1);
+      client.serverQueues['a'] = [queueItem('one', 'new')];
+      await poll();
+      expect(notifications, 2);
+      client.queueListError = StateError('offline');
+      await poll();
+      await poll();
+      expect(notifications, 3);
+      client.queueListError = null;
+      await poll();
+      expect(notifications, 4);
+      expect(state.queueError, isNull);
+    },
+  );
+
   test('fills a polling gap without reordering already loaded items', () async {
     const oldItem = CodexAgentMessageThreadItem(id: 'old', text: 'Old');
     const gapItem = CodexAgentMessageThreadItem(id: 'gap', text: 'Gap');
