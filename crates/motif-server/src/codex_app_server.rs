@@ -520,15 +520,15 @@ fn push_launcher_relative_codex_candidates(candidates: &mut Vec<PathBuf>, launch
 #[cfg(target_os = "macos")]
 fn chatgpt_bundled_codex_candidates() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
-    push_codex_candidates_in(
-        &mut candidates,
-        PathBuf::from("/Applications/ChatGPT.app/Contents/Resources"),
-    );
-    if let Some(home) = crate::paths::home_dir() {
+    let system = PathBuf::from("/Applications");
+    let user = crate::paths::home_dir().map(|home| home.join("Applications"));
+    for applications in std::iter::once(system).chain(user) {
+        let resources = applications.join("ChatGPT.app/Contents/Resources");
         push_codex_candidates_in(
             &mut candidates,
-            home.join("Applications/ChatGPT.app/Contents/Resources"),
+            resources.join("codex-cli/CodexCLI.app/Contents/MacOS"),
         );
+        push_codex_candidates_in(&mut candidates, resources);
     }
     candidates
 }
@@ -1047,12 +1047,13 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn chatgpt_candidates_prefer_the_system_macos_application() {
+        let candidates = chatgpt_bundled_codex_candidates();
+        let resources = PathBuf::from("/Applications/ChatGPT.app/Contents/Resources");
         assert_eq!(
-            chatgpt_bundled_codex_candidates().first(),
-            Some(&PathBuf::from(
-                "/Applications/ChatGPT.app/Contents/Resources/codex"
-            ))
+            candidates[0],
+            resources.join("codex-cli/CodexCLI.app/Contents/MacOS/codex")
         );
+        assert_eq!(candidates[1], resources.join("codex"));
     }
 
     #[cfg(target_os = "linux")]
