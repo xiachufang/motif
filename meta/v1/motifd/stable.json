@@ -11,14 +11,14 @@
       "version": "1.0.97"
     },
     "macos-arm64": {
-      "file": "motifd-1.0.96-79-macos-arm64.tar.gz",
-      "publishedAt": "2026-12-17T03:39:45Z",
-      "releasePage": "https://github.com/xiachufang/motif/releases/tag/v1.0.96",
-      "sha256": "0a2df938deeff20f9539c39017aae777241edf3f0aa0360fb7f7e2d8f8c3a27d",
-      "size": 29419622,
-      "tag": "v1.0.96",
-      "url": "https://github.com/xiachufang/motif/releases/download/v1.0.96/motifd-1.0.96-79-macos-arm64.tar.gz",
-      "version": "1.0.96"
+      "file": "motifd-1.0.97-80-macos-arm64.tar.gz",
+      "publishedAt": "2026-12-23T06:55:01Z",
+      "releasePage": "https://github.com/xiachufang/motif/releases/tag/v1.0.97",
+      "sha256": "17c27e9df6f7bb4d1472de43b0fe2ae615e21e42de645e3f01324cf50573f1a3",
+      "size": 29419538,
+      "tag": "v1.0.97",
+      "url": "https://github.com/xiachufang/motif/releases/download/v1.0.97/motifd-1.0.97-80-macos-arm64.tar.gz",
+      "version": "1.0.97"
     },
     "windows-x86_64": {
       "file": "motifd-1.0.96-79-windows-x86_64.tar.gz",
@@ -34,5 +34,5 @@
   "channel": "stable",
   "product": "motifd",
   "schema": 1,
-  "updatedAt": "2026-12-23T06:55:00Z"
+  "updatedAt": "2026-12-23T06:55:02Z"
 }
