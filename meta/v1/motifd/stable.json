@@ -21,18 +21,18 @@
       "version": "1.0.97"
     },
     "windows-x86_64": {
-      "file": "motifd-1.0.96-79-windows-x86_64.tar.gz",
-      "publishedAt": "2026-12-17T03:39:48Z",
-      "releasePage": "https://github.com/xiachufang/motif/releases/tag/v1.0.96",
-      "sha256": "10242b741fc3866cd24612a665c3383b50b3f7e156b3d51a8aa6d39a91700526",
-      "size": 21759589,
-      "tag": "v1.0.96",
-      "url": "https://github.com/xiachufang/motif/releases/download/v1.0.96/motifd-1.0.96-79-windows-x86_64.tar.gz",
-      "version": "1.0.96"
+      "file": "motifd-1.0.97-80-windows-x86_64.tar.gz",
+      "publishedAt": "2026-12-23T06:55:03Z",
+      "releasePage": "https://github.com/xiachufang/motif/releases/tag/v1.0.97",
+      "sha256": "53b4c0e616709cd3f63c024eb8c1e884e0652464b43288134ee0a49c0bd44382",
+      "size": 21736028,
+      "tag": "v1.0.97",
+      "url": "https://github.com/xiachufang/motif/releases/download/v1.0.97/motifd-1.0.97-80-windows-x86_64.tar.gz",
+      "version": "1.0.97"
     }
   },
   "channel": "stable",
   "product": "motifd",
   "schema": 1,
-  "updatedAt": "2026-12-23T06:55:02Z"
+  "updatedAt": "2026-12-23T06:55:04Z"
 }
