@@ -314,6 +314,12 @@ codex login status
 Session 列表打开 **Codex**，即可创建或恢复工作区 Thread。左侧 Threads sidebar
 用于浏览历史对话；回复下的 fork 操作可从某个 turn 建立新的持久 Thread。
 
+升级 Codex 后，下一次连接 Codex 页面时，`motifd` 会检查可执行文件是否已更换。
+如果没有其他 Codex 客户端连接，且能确认所有已加载的 Thread 都空闲，服务端会
+自动切换到新版并保留工作区终端。仍有任务运行或无法确认状态时，会等到下次连接再检查。
+如需立即切换，请先等任务完成并保存终端中的工作，再从 Codex 页面右上角的
+**⋮ → Restart Codex** 手动重启。手动重启会关闭所有 Codex 工作区终端。
+
 主 Thread 里的 **Side Chat** 适合临时探索旁支问题。每个 Side Chat 都有独立对话，
 不会把消息追加回主 Thread，但仍使用同一个服务端工作目录，因此获准执行的文件
 修改依然会影响项目。完整安装、认证、安全说明和排错步骤见

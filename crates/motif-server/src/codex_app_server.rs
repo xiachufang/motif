@@ -137,7 +137,33 @@ impl CodexLauncher for SystemCodexLauncher {
     }
 }
 
+// Homebrew switches a symlink between versioned directories. Bundled
+// installations may replace the executable at the same path instead.
+#[derive(Debug, PartialEq, Eq)]
+struct CodexInstallation {
+    path: PathBuf,
+    modified: std::time::SystemTime,
+    size: u64,
+    #[cfg(unix)]
+    inode: u64,
+}
+
+impl CodexInstallation {
+    fn read(program: &Path) -> Option<Self> {
+        let path = program.canonicalize().ok()?;
+        let metadata = path.metadata().ok()?;
+        Some(Self {
+            path,
+            modified: metadata.modified().ok()?,
+            size: metadata.len(),
+            #[cfg(unix)]
+            inode: std::os::unix::fs::MetadataExt::ino(&metadata),
+        })
+    }
+}
+
 pub struct CodexAppServer {
+    installation: Option<CodexInstallation>,
     inner: Arc<Inner>,
 }
 
@@ -174,6 +200,7 @@ impl CodexAppServer {
         let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
         let listen = format!("ws://{address}");
         let codex = resolve_codex_program_for_launch(auto_install)?;
+        let installation = CodexInstallation::read(&codex);
         let mut command = codex_command(&codex);
         command
             .arg("app-server")
@@ -236,7 +263,20 @@ impl CodexAppServer {
         });
         spawn_monitor(Arc::clone(&inner), service_label.to_string());
         tracing::info!(service = service_label, pid, %address, "codex app-server ready");
-        Ok(Arc::new(Self { inner }))
+        Ok(Arc::new(Self {
+            inner,
+            installation,
+        }))
+    }
+
+    pub(crate) fn installation_changed(&self) -> bool {
+        let Some(previous) = &self.installation else {
+            return false;
+        };
+        resolve_codex_program()
+            .ok()
+            .and_then(|path| CodexInstallation::read(&path))
+            .is_some_and(|current| &current != previous)
     }
 
     pub fn address(&self) -> SocketAddr {
@@ -264,6 +304,7 @@ impl CodexAppServer {
     pub(crate) fn fake_at(address: SocketAddr) -> Arc<Self> {
         let (exit_tx, _) = watch::channel(false);
         Arc::new(Self {
+            installation: None,
             inner: Arc::new(Inner {
                 address,
                 pid: None,
@@ -927,6 +968,27 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn detects_retargeted_homebrew_link_and_in_place_updates() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("codex");
+        for version in ["old", "new"] {
+            fs::write(dir.path().join(version), "binary").unwrap();
+        }
+        symlink("old", &link).unwrap();
+        let old = CodexInstallation::read(&link).unwrap();
+        assert_eq!(old, CodexInstallation::read(&link).unwrap());
+        fs::remove_file(&link).unwrap();
+        assert!(CodexInstallation::read(&link).is_none());
+        symlink("new", &link).unwrap();
+        let new = CodexInstallation::read(&link).unwrap();
+        assert_ne!(old, new);
+        fs::write(&link, "updated binary").unwrap();
+        assert_ne!(new, CodexInstallation::read(&link).unwrap());
+    }
 
     #[test]
     fn auto_install_runs_only_after_an_unconfigured_lookup_miss() {

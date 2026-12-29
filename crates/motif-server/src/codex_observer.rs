@@ -326,6 +326,76 @@ async fn run_worker(
     }
 }
 
+// A disconnected mobile client may still have a turn running, even when
+// notifications are disabled. Ask the old process directly and fail closed.
+pub(crate) async fn runtime_is_idle(address: SocketAddr) -> bool {
+    matches!(
+        timeout(Duration::from_secs(3), async {
+            let mut socket = connect_initialized(address).await.ok()?;
+            let mut id = 1u64;
+            let mut cursor = Value::Null;
+            loop {
+                let page = probe_rpc(
+                    &mut socket,
+                    id,
+                    "thread/loaded/list",
+                    json!({"cursor": cursor}),
+                )
+                .await?;
+                for thread in page.get("data")?.as_array()? {
+                    id += 1;
+                    let result = probe_rpc(
+                        &mut socket,
+                        id,
+                        "thread/read",
+                        json!({"threadId": thread.as_str()?, "includeTurns": false}),
+                    )
+                    .await?;
+                    if result.pointer("/thread/status/type")?.as_str()? != "idle" {
+                        return Some(false);
+                    }
+                }
+                match page.get("nextCursor") {
+                    None | Some(Value::Null) => return Some(true),
+                    Some(Value::String(next)) if !next.is_empty() && cursor != *next => {
+                        cursor = json!(next)
+                    }
+                    _ => return None,
+                }
+                id += 1;
+            }
+        })
+        .await,
+        Ok(Some(true))
+    )
+}
+
+async fn probe_rpc(
+    socket: &mut ObserverSocket,
+    id: u64,
+    method: &str,
+    params: Value,
+) -> Option<Value> {
+    socket
+        .send(Message::Text(
+            json!({"method": method, "id": id, "params": params})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .ok()?;
+    while let Some(message) = socket.next().await {
+        if let Message::Text(text) = message.ok()? {
+            let mut value: Value = serde_json::from_str(&text).ok()?;
+            if value.get("id").and_then(Value::as_u64) == Some(id) && value.get("method").is_none()
+            {
+                return value.get_mut("result").map(Value::take);
+            }
+        }
+    }
+    None
+}
+
 async fn connect_initialized(address: SocketAddr) -> Result<ObserverSocket, String> {
     let tcp = TcpStream::connect(address)
         .await
@@ -999,6 +1069,45 @@ mod tests {
             if let Message::Text(text) = message {
                 return serde_json::from_str(text.as_str()).unwrap();
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn idle_probe_checks_every_page_and_requires_positive_idle_status() {
+        for (status, expected) in [
+            (json!("idle"), true),
+            (json!("active"), false),
+            (Value::Null, false),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (tcp, _) = listener.accept().await.unwrap();
+                let mut socket = tokio_tungstenite::accept_async(tcp).await.unwrap();
+                for (method, result) in [
+                    ("initialize", json!({})),
+                    (
+                        "thread/loaded/list",
+                        json!({"data":["a"], "nextCursor":"page2"}),
+                    ),
+                    ("thread/read", json!({"thread":{"status":{"type":"idle"}}})),
+                    ("thread/loaded/list", json!({"data":["b"]})),
+                    ("thread/read", json!({"thread":{"status":{"type":status}}})),
+                ] {
+                    let request = read_json(&mut socket).await;
+                    assert_eq!(request["method"], method);
+                    let reply = json!({"id":request["id"], "result":result});
+                    socket
+                        .send(Message::Text(reply.to_string().into()))
+                        .await
+                        .unwrap();
+                    if method == "initialize" {
+                        assert_eq!(read_json(&mut socket).await["method"], "initialized");
+                    }
+                }
+            });
+            assert_eq!(runtime_is_idle(address).await, expected);
+            server.await.unwrap();
         }
     }
 

@@ -53,7 +53,7 @@ pub async fn codex_upgrade(
 
     let codex = state.codex.clone();
     let codex_for_start = Arc::clone(&codex);
-    let runtime = match tokio::task::spawn_blocking(move || codex_for_start.start()).await {
+    let runtime = match tokio::task::spawn_blocking(move || codex_for_start.start_for_connection()).await {
         Ok(Ok(runtime)) => runtime,
         Ok(Err(error)) => {
             tracing::warn!(peer = %peer, %error, "codex app-server start failed");

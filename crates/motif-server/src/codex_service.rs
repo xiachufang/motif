@@ -121,6 +121,46 @@ impl CodexService {
         self.start_locked()
     }
 
+    // Called on the blocking pool. The operation lock prevents new proxies
+    // from attaching between the idle check and the swap. Existing proxies
+    // hold their own Arc for the entire handshake and connection.
+    pub(crate) fn start_for_connection(&self) -> Result<Arc<CodexAppServer>, CodexServiceError> {
+        self.refresh_if_idle(CodexAppServer::installation_changed, |runtime| {
+            tokio::runtime::Handle::current()
+                .block_on(crate::codex_observer::runtime_is_idle(runtime.address()))
+        })
+    }
+
+    fn refresh_if_idle(
+        &self,
+        changed: impl FnOnce(&CodexAppServer) -> bool,
+        idle: impl FnOnce(&CodexAppServer) -> bool,
+    ) -> Result<Arc<CodexAppServer>, CodexServiceError> {
+        let _operation = self.operation.lock();
+        let current = self.start_locked()?;
+        // Only the service slot and this local reference may own the runtime.
+        if Arc::strong_count(&current) != 2 || !changed(&current) || !idle(&current) {
+            return Ok(current);
+        }
+        // Keep thread PTYs and leave the old process usable on launch failure.
+        match self
+            .launcher
+            .launch("motifd", &crate::paths::home_or_current_dir())
+        {
+            Ok(next) => {
+                self.observer.stop();
+                *self.runtime.lock() = Some(Arc::clone(&next));
+                current.shutdown();
+                tracing::info!("reloaded idle Codex app-server after executable changed");
+                Ok(next)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not reload Codex, keeping current app-server");
+                Ok(current)
+            }
+        }
+    }
+
     fn start_locked(&self) -> Result<Arc<CodexAppServer>, CodexServiceError> {
         let stale = {
             let mut slot = self.runtime.lock();
@@ -226,6 +266,61 @@ mod tests {
             self.launched.lock().push(Arc::clone(&runtime));
             Ok(runtime)
         }
+    }
+
+    #[test]
+    fn upgrade_waits_for_clients_and_background_turns_and_preserves_workspaces() {
+        let launcher = Arc::new(FakeLauncher::default());
+        let service = CodexService::new_with_launcher(
+            SessionManager::new(),
+            ConnRegistry::new(),
+            launcher.clone(),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = service
+            .ensure_thread_workspace("a".into(), dir.path().into())
+            .unwrap();
+        let client = launcher.launched.lock().pop().unwrap();
+        let mut exit = client.subscribe_exit();
+        let same = service
+            .refresh_if_idle(|_| true, |_| panic!("client still connected"))
+            .unwrap();
+        assert!(Arc::ptr_eq(&client, &same));
+        drop((same, client));
+        service
+            .refresh_if_idle(|_| false, |_| panic!("installation unchanged"))
+            .unwrap();
+        service.refresh_if_idle(|_| true, |_| false).unwrap();
+        assert!(!*exit.borrow_and_update());
+        assert!(launcher.launched.lock().is_empty());
+        service.refresh_if_idle(|_| true, |_| true).unwrap();
+        assert!(*exit.borrow());
+        assert_eq!(launcher.launched.lock().len(), 1);
+        let reopened = service
+            .ensure_thread_workspace("a".into(), dir.path().into())
+            .unwrap();
+        assert!(Arc::ptr_eq(&workspace, &reopened));
+    }
+
+    #[test]
+    fn failed_upgrade_keeps_the_previous_runtime() {
+        struct BrokenLauncher;
+        impl CodexLauncher for BrokenLauncher {
+            fn launch(&self, _: &str, _: &Path) -> Result<Arc<CodexAppServer>, CodexLaunchError> {
+                Err(CodexLaunchError::CodexNotFound("missing".into()))
+            }
+        }
+        let service = CodexService::new_with_launcher(
+            SessionManager::new(),
+            ConnRegistry::new(),
+            Arc::new(BrokenLauncher),
+        );
+        let old = CodexAppServer::fake();
+        let weak = Arc::downgrade(&old);
+        *service.runtime.lock() = Some(old);
+        let current = service.refresh_if_idle(|_| true, |_| true).unwrap();
+        assert!(Arc::ptr_eq(&current, &weak.upgrade().unwrap()));
+        assert!(current.is_alive());
     }
 
     #[test]
