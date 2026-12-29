@@ -21,18 +21,18 @@
       "version": "1.0.97"
     },
     "windows-x86_64": {
-      "file": "Motif-flutter-1.0.97-80-windows-x86_64.tar.gz",
-      "publishedAt": "2026-12-23T06:58:47Z",
-      "releasePage": "https://github.com/xiachufang/motif/releases/tag/v1.0.97",
-      "sha256": "3e791f002b16ecc98ffffc7d1a8a01f2978085593c64dca8d775b512f391a8f8",
-      "size": 21909323,
-      "tag": "v1.0.97",
-      "url": "https://github.com/xiachufang/motif/releases/download/v1.0.97/Motif-flutter-1.0.97-80-windows-x86_64.tar.gz",
-      "version": "1.0.97"
+      "file": "Motif-flutter-1.0.98-81-windows-x86_64.tar.gz",
+      "publishedAt": "2026-12-29T02:54:43Z",
+      "releasePage": "https://github.com/xiachufang/motif/releases/tag/v1.0.98",
+      "sha256": "124ac85727be43eec79835d0d448875bb538c483aa51096c2908c9b6e1020823",
+      "size": 21916797,
+      "tag": "v1.0.98",
+      "url": "https://github.com/xiachufang/motif/releases/download/v1.0.98/Motif-flutter-1.0.98-81-windows-x86_64.tar.gz",
+      "version": "1.0.98"
     }
   },
   "channel": "stable",
   "product": "app",
   "schema": 1,
-  "updatedAt": "2026-12-23T07:04:15Z"
+  "updatedAt": "2026-12-29T02:54:44Z"
 }
