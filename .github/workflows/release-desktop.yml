@@ -55,6 +55,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: Configure Ghostty for CI native asset hooks
+        shell: bash
+        run: touch scripts/.ghostty-ci
 
       # Flutter + Rust + Go + Zig are all needed at build time: the flutter
       # The build hook compiles libghostty-vt with Zig, motif-embed with Rust,

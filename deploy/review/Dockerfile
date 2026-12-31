@@ -31,6 +31,7 @@ FROM rust:1-bookworm AS builder
 # the image builds natively on both an x86_64 VPS and an Apple-Silicon laptop.
 ARG TARGETARCH
 ARG ZIG_VERSION=0.17.0
+ENV CI=true
 RUN set -eux; \
     case "${TARGETARCH}" in \
         amd64) ZIG_ARCH=x86_64 ;; \

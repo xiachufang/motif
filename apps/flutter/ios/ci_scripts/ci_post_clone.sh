@@ -94,6 +94,7 @@ printf '%s  %s\n' b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c53
   | shasum -a 256 -c -
 tar -xJf "$zig_archive" -C "$zig_dir" --strip-components=1
 export ZIG="$zig_dir/zig"
+touch "$CI_PRIMARY_REPOSITORY_PATH/scripts/.ghostty-ci"
 
 # Warm zig's global package cache for the ghostty native build. During
 # `xcodebuild archive`, the Flutter "Run Script" phase compiles libghostty-vt

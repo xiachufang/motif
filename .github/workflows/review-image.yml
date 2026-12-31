@@ -12,7 +12,12 @@ name: review-image
 on:
   push:
     tags: ['v*']
-  workflow_dispatch: {}          # build on demand (e.g. to refresh before a review)
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing tag to repair and publish (for example v1.0.91)
+        required: false
+        type: string
 
 concurrency:
   group: review-image-${{ github.ref }}
@@ -35,6 +40,16 @@ jobs:
 
       # The Dockerfile is self-contained (Rust + Zig + ghostty all build inside
       # it), so the runner only needs Docker/buildx — no flutter/go/zig here.
+      - name: Assert repair tag matches pubspec version
+        if: inputs.release_tag != ''
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          version="$(awk '/^version:/ {split($2, parts, "+"); print parts[1]; exit}' apps/flutter/pubspec.yaml)"
+          test "$RELEASE_TAG" = "v$version"
+          git fetch origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+
       - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
@@ -50,6 +65,7 @@ jobs:
           images: ${{ env.IMAGE }}
           tags: |
             type=ref,event=tag
+            type=raw,value=${{ inputs.release_tag }},enable=${{ inputs.release_tag != '' }}
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,format=short
 

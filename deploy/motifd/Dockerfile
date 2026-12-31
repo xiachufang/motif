@@ -15,6 +15,7 @@ FROM debian:bookworm-slim AS web-builder
 ARG TARGETARCH
 ARG FLUTTER_VERSION=3.50.1
 ARG ZIG_VERSION=0.17.0
+ENV CI=true
 ENV PATH="/opt/flutter/bin:/opt/zig:${PATH}"
 
 RUN set -eux; \
@@ -59,6 +60,7 @@ FROM rust:1-bookworm AS builder
 
 ARG TARGETARCH
 ARG ZIG_VERSION=0.17.0
+ENV CI=true
 ARG GO_VERSION=1.27.5
 ARG LIBGHOSTTY_VT_SYS_OPTIMIZE=ReleaseFast
 ENV PATH="/usr/local/go/bin:/opt/zig:${PATH}"

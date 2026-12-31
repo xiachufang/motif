@@ -21,6 +21,19 @@ fi
 "$SCRIPT_DIR/apply_ghostty_patches.sh" "$GHOSTTY_DIR"
 
 cd "$GHOSTTY_DIR"
+# Zig 0.17's build runner can abort during a cold Ghostty build. Resolve
+# the requested target's dependencies first, then serialize build steps.
+# Flutter native asset hooks do not inherit all CI environment variables.
+if [[ "${CI:-}" == true || -f "$SCRIPT_DIR/.ghostty-ci" ]]; then
+  for arg in "$@"; do
+    case "$arg" in
+      --fetch|--fetch=*|--system) exec "$ZIG_BIN" build "$@" ;;
+    esac
+  done
+  "$ZIG_BIN" build "$@" --fetch --verbose
+  exec "$ZIG_BIN" build "$@" --verbose -j1
+fi
+
 # Ghostty resolves Apple SDK paths with xcrun during Zig configuration. Zig
 # 0.17 can reuse those paths after Xcode replaces the SDK. Re-run configuration
 # on Darwin while keeping the compiled objects cached.
