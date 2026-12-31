@@ -86,6 +86,7 @@ AppState (application coordinator)
 │   └── ServerInstance(serverId)
 │       ├── ServerTransport
 │       ├── ServerAccessController
+│       ├── RemoteDesktopController (独立控制和视频连接)
 │       ├── SessionCatalogController
 │       ├── DeviceController
 │       └── unattached WorkspaceApi

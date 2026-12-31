@@ -2,7 +2,7 @@
 //!
 //! With `--features bundled` this crate wraps the
 //! [`libtailscale`](https://crates.io/crates/libtailscale) Rust binding,
-//! which itself shells out to a vendored Go-built `libtailscale.a` (via
+//! which links a Go-built `libtailscale.a` (via the local
 //! `libtailscale-sys`'s build.rs). Without the feature, every runtime call
 //! returns `TsError::Unimplemented` so downstream crates compile without a
 //! Go toolchain.

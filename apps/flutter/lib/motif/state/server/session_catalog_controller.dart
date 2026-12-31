@@ -2,11 +2,10 @@ import '../../models/motif_proto.dart';
 import 'server_transport.dart';
 import 'session_catalog_view_model.dart';
 
-typedef SessionCatalogRpcCall =
-    Future<Map<String, Object?>> Function(
-      String method, [
-      Map<String, Object?> params,
-    ]);
+typedef SessionCatalogRpcCall = Future<Map<String, Object?>> Function(
+  String method, [
+  Map<String, Object?> params,
+]);
 
 final class SessionCatalogTransport {
   const SessionCatalogTransport({
@@ -65,6 +64,28 @@ final class SessionCatalogController {
         ..phase = SessionCatalogPhase.failed
         ..error = '$error';
       rethrow;
+    }
+  }
+
+  /// Reuse a legacy workspace when upgrading from the named session list.
+  Future<SessionInfo> ensureTerminal() async {
+    const name = 'terminal';
+    final sessions = await fetch();
+    if (sessions.isNotEmpty) {
+      // session.list is unordered. Keep the same fallback across reconnects.
+      sessions.sort((a, b) => a.name.compareTo(b.name));
+      return sessions.firstWhere(
+        (s) => s.name == name,
+        orElse: () => sessions.first,
+      );
+    }
+    try {
+      return await create(name, '~');
+    } catch (_) {
+      // Another client may have created it, or the reply may have been lost.
+      final existing = (await fetch()).where((s) => s.name == name);
+      if (existing.isEmpty) rethrow;
+      return existing.first;
     }
   }
 

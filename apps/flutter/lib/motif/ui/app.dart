@@ -27,11 +27,11 @@ final motifRouteObserver = RouteObserver<ModalRoute<void>>();
 /// against a live context.
 final motifNavigatorKey = GlobalKey<NavigatorState>();
 
-typedef EmbeddedServerPageFactory = Widget Function();
+typedef EmbeddedServerPageFactory = Widget Function(bool active);
 
 const double _desktopTitleBarHeight = 38;
 
-Widget _emptyEmbeddedServerPage() => const SizedBox.shrink();
+Widget _emptyEmbeddedServerPage(bool active) => const SizedBox.shrink();
 
 @ObservationWidget()
 class MotifApp extends _$MotifApp {
@@ -164,7 +164,7 @@ class _HomeShell extends _$_HomeShell {
               // stays inside this pane (under the toolbar) instead of covering
               // the whole window.
               const _ClientNavigator(),
-              embeddedServerPageFactory(),
+              embeddedServerPageFactory(app.viewMode == AppViewMode.server),
             ],
           ),
         ),

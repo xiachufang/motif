@@ -2,8 +2,13 @@
 members  = ["crates/*", "apps/*"]
 # apps/flutter is a Flutter project, not a Cargo package; exclude it from the
 # workspace glob while still letting motif-server embed its web build output.
-exclude  = ["apps/flutter"]
+exclude  = ["apps/flutter", "crates/libtailscale-sys"]
 resolver = "2"
+
+# The published sys crate bundles Tailscale 1.94.1. Keep the Rust wrapper
+# but link it against the same Go module as the Flutter native assets.
+[patch.crates-io]
+libtailscale-sys = { path = "crates/libtailscale-sys" }
 
 [workspace.package]
 edition      = "2021"
@@ -114,9 +119,6 @@ rust-embed         = "8"
 tempfile           = "3"
 windows-sys         = "0.61"
 xcap                = "0.9.7"
-file_icon_provider  = "1.0.1"
-objc2-core-foundation = "0.3.2"
-objc2-core-graphics = "0.3.2"
 
 [profile.release]
 lto           = "thin"

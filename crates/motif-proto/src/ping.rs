@@ -24,7 +24,9 @@ pub struct PingInfo {
     pub version: String,
     /// Optional protocol features supported by this server. Older servers
     /// omit this field, so clients must treat an empty list as the legacy
-    /// capability set.
+    /// capability set. Without session_features_v1, Terminal is implicit.
+    /// With it, clients show only the advertised terminal_v1, codex_v1
+    /// and desktop_hevc_v1 features they can use.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<String>,
     /// Plaintext direct port a same-LAN client can dial, or `None` when no

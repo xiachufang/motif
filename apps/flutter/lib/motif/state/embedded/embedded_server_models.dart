@@ -35,7 +35,7 @@ class EmbeddedServerConfig {
   final String rzvJwt;
   final String pushRelayUrl;
   final bool autostart;
-  final bool allowScreenCapture;
+  final bool allowRemoteDesktop;
 
   const EmbeddedServerConfig({
     this.port = 7777,
@@ -48,7 +48,7 @@ class EmbeddedServerConfig {
     this.rzvJwt = '',
     this.pushRelayUrl = kDefaultPushRelayAddress,
     this.autostart = true,
-    this.allowScreenCapture = false,
+    this.allowRemoteDesktop = false,
   });
 
   EmbeddedServerConfig copyWith({
@@ -62,7 +62,7 @@ class EmbeddedServerConfig {
     String? rzvJwt,
     String? pushRelayUrl,
     bool? autostart,
-    bool? allowScreenCapture,
+    bool? allowRemoteDesktop,
   }) => EmbeddedServerConfig(
     port: port ?? this.port,
     tsEnabled: tsEnabled ?? this.tsEnabled,
@@ -74,7 +74,7 @@ class EmbeddedServerConfig {
     rzvJwt: rzvJwt ?? this.rzvJwt,
     pushRelayUrl: pushRelayUrl ?? this.pushRelayUrl,
     autostart: autostart ?? this.autostart,
-    allowScreenCapture: allowScreenCapture ?? this.allowScreenCapture,
+    allowRemoteDesktop: allowRemoteDesktop ?? this.allowRemoteDesktop,
   );
 
   bool get rzvEnabled => rzvMode != EmbeddedRelayMode.off;

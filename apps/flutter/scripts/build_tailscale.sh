@@ -4,7 +4,7 @@
 #
 #   scripts/build_tailscale.sh [--src <libtailscale-dir>] [--target host|macos-arm64|linux-arm64|linux-x64|windows-arm64|windows-x64|android-arm|android-arm64|android-x64|ios|ios-sim|ios-sim-arm64|ios-sim-x64] [--out <path>]
 #
-# If --src is omitted, clones tailscale/libtailscale into build/libtailscale.
+# Default builds share the Go module and checksums used by motifd.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -14,9 +14,7 @@ SRC=""
 OUT=""
 TARGET="host"   # host | macos-* | linux-* | windows-* | android-* | ios | ios-sim*
 REPO="${LIBTAILSCALE_REPO:-https://github.com/tailscale/libtailscale.git}"
-# Pin the Go 1.27.1-compatible source so fresh builds and cached builders
-# use the same dependency instead of following upstream main.
-REF="${LIBTAILSCALE_REF:-d1dc45d039edb7759ecbee6ba2aea0c4bca884b8}"
+REF="${LIBTAILSCALE_REF:-HEAD}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -28,18 +26,25 @@ while [[ $# -gt 0 ]]; do
 done
 
 command -v go >/dev/null || { echo "error: go not on PATH" >&2; exit 127; }
+if [[ -n "$OUT" && "$OUT" != /* ]]; then
+  OUT="$PWD/$OUT"
+fi
 
-if [[ -z "$SRC" ]]; then
+PACKAGE=.
+if [[ -z "$SRC" && -z "${LIBTAILSCALE_REPO:-}" && -z "${LIBTAILSCALE_REF:-}" ]]; then
+  SRC="$PROJECT_DIR/../../crates/libtailscale-sys"
+  PACKAGE=github.com/tailscale/libtailscale
+  export GOFLAGS="${GOFLAGS:-} -mod=readonly"
+elif [[ -z "$SRC" ]]; then
   SRC="$PROJECT_DIR/build/libtailscale"
   if [[ ! -d "$SRC/.git" ]]; then
     echo ">>> initializing libtailscale ($REF)"
     git init "$SRC"
     git -C "$SRC" remote add origin "$REPO"
   fi
-  # Fetch accepts full commit IDs as well as branch/tag overrides. Also repair
-  # managed caches created before the pin; explicit --src checkouts stay intact.
+  # Only explicit Git overrides use the managed checkout.
   if [[ "$(git -C "$SRC" rev-parse HEAD 2>/dev/null || true)" != "$REF" ]]; then
-    git -C "$SRC" fetch --depth 1 origin "$REF"
+    git -C "$SRC" fetch --depth 1 "$REPO" "$REF"
     git -C "$SRC" checkout --detach FETCH_HEAD
   fi
 fi
@@ -112,12 +117,9 @@ case "$TARGET" in
     # libtailscale ships iOS as a Go c-archive. Wrap that archive into a
     # dynamic library so all Motif platforms load Tailscale dynamically.
     command -v xcrun >/dev/null || { echo "error: xcrun not on PATH" >&2; exit 127; }
-    make_tgt=$([[ "$TARGET" == "ios" ]] && echo c-archive-ios || echo c-archive-ios-sim)
-    echo ">>> building libtailscale iOS archive ($make_tgt)"
-    ( cd "$SRC" && make "$make_tgt" )
     min="${IOS_MIN_VERSION:-17.0}"
     if [[ "$TARGET" == "ios" ]]; then
-      a="libtailscale_ios.a"
+      goarch=arm64
       sdk="iphoneos"
       triple="arm64-apple-ios$min"
       OUT="${OUT:-$PROJECT_DIR/build/native/tailscale/$sdk/libtailscale.dylib}"
@@ -125,10 +127,10 @@ case "$TARGET" in
       sim_arch="${TARGET#ios-sim-}"
       [[ "$sim_arch" == "$TARGET" ]] && sim_arch="arm64"
       if [[ "$sim_arch" == "x64" ]]; then
-        a="libtailscale_ios_sim_x86_64.a"
+        goarch=amd64
         triple="x86_64-apple-ios$min-simulator"
       else
-        a="libtailscale_ios_sim_arm64.a"
+        goarch=arm64
         triple="arm64-apple-ios$min-simulator"
       fi
       sdk="iphonesimulator"
@@ -136,17 +138,24 @@ case "$TARGET" in
     fi
     mkdir -p "$(dirname "$OUT")"
     sdk_path="$(xcrun --sdk "$sdk" --show-sdk-path)"
-    echo ">>> wrapping $a → $OUT"
+    archive="${OUT%.*}.a"
+    clang="$(xcrun --sdk "$sdk" --find clang)"
+    ( cd "$SRC" && env CGO_ENABLED=1 GOOS=ios GOARCH="$goarch" \
+      CC="$clang -target $triple -isysroot $sdk_path" \
+      go build -buildmode=c-archive -ldflags=-w -tags ios -o "$archive" "$PACKAGE" )
+    echo ">>> wrapping $archive → $OUT"
     xcrun --sdk "$sdk" clang \
       -target "$triple" \
       -isysroot "$sdk_path" \
       -dynamiclib \
-      -Wl,-all_load "$SRC/$a" \
+      -Wl,-all_load "$archive" \
       -framework CoreFoundation \
       -framework Security \
       -o "$OUT" \
       -install_name @rpath/libtailscale.dylib
-    cp -f "$SRC/${a%.a}.h" "$(dirname "$OUT")/libtailscale.h" 2>/dev/null || true
+    if [[ "${archive%.a}.h" != "$(dirname "$OUT")/libtailscale.h" ]]; then
+      cp -f "${archive%.a}.h" "$(dirname "$OUT")/libtailscale.h"
+    fi
     echo ">>> built: $OUT"; ls -la "$OUT"; exit 0;;
   *) echo "error: unknown --target '$TARGET'" >&2; exit 2;;
 esac
@@ -154,9 +163,9 @@ esac
 mkdir -p "$(dirname "$OUT")"
 echo ">>> building libtailscale ($TARGET) → $OUT"
 if [[ -n "$CC_ENV" ]]; then
-  ( cd "$SRC" && env CGO_ENABLED=1 ${GOOS_ENV[@]+"${GOOS_ENV[@]}"} CC="$CC_ENV" CGO_CFLAGS="$CGO_CFLAGS_ENV" CGO_LDFLAGS="$CGO_LDFLAGS_ENV" go build -buildmode=c-shared ${GO_BUILD_EXTRA[@]+"${GO_BUILD_EXTRA[@]}"} -o "$OUT" . )
+  ( cd "$SRC" && env CGO_ENABLED=1 ${GOOS_ENV[@]+"${GOOS_ENV[@]}"} CC="$CC_ENV" CGO_CFLAGS="$CGO_CFLAGS_ENV" CGO_LDFLAGS="$CGO_LDFLAGS_ENV" go build -buildmode=c-shared ${GO_BUILD_EXTRA[@]+"${GO_BUILD_EXTRA[@]}"} -o "$OUT" "$PACKAGE" )
 else
-  ( cd "$SRC" && env CGO_ENABLED=1 ${GOOS_ENV[@]+"${GOOS_ENV[@]}"} go build -buildmode=c-shared ${GO_BUILD_EXTRA[@]+"${GO_BUILD_EXTRA[@]}"} -o "$OUT" . )
+  ( cd "$SRC" && env CGO_ENABLED=1 ${GOOS_ENV[@]+"${GOOS_ENV[@]}"} go build -buildmode=c-shared ${GO_BUILD_EXTRA[@]+"${GO_BUILD_EXTRA[@]}"} -o "$OUT" "$PACKAGE" )
 fi
 # Emit the generated header next to the lib.
 cp -f "${OUT%.*}.h" "$(dirname "$OUT")/libtailscale.h" 2>/dev/null || true

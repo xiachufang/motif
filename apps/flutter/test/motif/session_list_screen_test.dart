@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride, TargetPlatform;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:motif/motif/models/motif_proto.dart';
@@ -11,7 +14,6 @@ import 'package:motif/motif/state/persistence/stores.dart';
 import 'package:motif/motif/ui/app.dart';
 import 'package:motif/motif/ui/screens/session_list_screen.dart';
 import 'package:motif/motif/ui/integration/app_codex_screen.dart';
-import 'package:motif/motif/ui/screens/session_name_generator.dart';
 import 'package:motif/motif/ui/screens/session_screen.dart';
 import 'package:motif/motif/ui/theme/motif_theme.dart';
 import 'package:motif/motif/ui/widgets/top_toast.dart';
@@ -25,7 +27,7 @@ class _CreatingServerFixture {
 
   final List<(String, String?)> created = [];
   final List<Map<String, Object?>> createPayloads = [];
-  final List<(String, String?)> renamed = [];
+
   final bool live;
   final TestServerConnect? onConnect;
   List<SessionInfo> _sessions = [];
@@ -43,6 +45,18 @@ class _CreatingServerFixture {
     Map<String, Object?> params = const {},
   ]) async {
     switch (method) {
+      case 'capture.targets':
+        return {
+          'available': true,
+          'displays': [
+            {
+              'id': 'display:1',
+              'name': 'Desktop only',
+              'width': 1280,
+              'height': 720,
+            },
+          ],
+        };
       case 'session.create':
         final name = params['name']! as String;
         final workdir = params['workdir'] as String?;
@@ -64,58 +78,9 @@ class _CreatingServerFixture {
               },
           ],
         };
-      case 'session.rename':
-        final name = params['name']! as String;
-        final customName = params['custom_name'] as String?;
-        renamed.add((name, customName));
-        final index = sessions.indexWhere((session) => session.name == name);
-        final current = sessions[index];
-        final updated = current.copyWith(
-          customName: customName,
-          clearCustomName: customName == null,
-        );
-        sessions[index] = updated;
-        return {
-          'session': {
-            'name': updated.name,
-            'custom_name': updated.customName,
-            'workdir': updated.workdir,
-          },
-        };
-      case 'session.destroy':
-        await destroyServerSession(params['name']! as String);
-        return const {};
       default:
         return const {};
     }
-  }
-
-  Future<void> destroyServerSession(String name) async {}
-}
-
-class _DestroyingServerFixture extends _CreatingServerFixture {
-  _DestroyingServerFixture({this.fail = false});
-
-  final bool fail;
-  final List<String> destroyed = [];
-
-  @override
-  Future<void> destroyServerSession(String name) async {
-    destroyed.add(name);
-    final index = sessions.indexWhere((session) => session.name == name);
-    final removed = index < 0 ? null : sessions[index];
-    if (removed != null) {
-      sessions = [...sessions]..removeAt(index);
-    }
-
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-    if (!fail) return;
-
-    if (removed != null) {
-      final restored = [...sessions]..insert(index, removed);
-      sessions = restored;
-    }
-    throw StateError('server rejected destroy');
   }
 }
 
@@ -187,10 +152,6 @@ Future<AppState> _pumpSessionList(
   return app;
 }
 
-Finder _fieldWithLabel(String label) => find.byWidgetPredicate(
-  (widget) => widget is TextField && widget.decoration?.labelText == label,
-);
-
 Future<void> _pumpUntilSessionScreen(WidgetTester tester) async {
   for (var attempt = 0; attempt < 20; attempt++) {
     await tester.pump(const Duration(milliseconds: 50));
@@ -205,6 +166,34 @@ Future<void> _disposeSessionScreen(WidgetTester tester, AppState app) async {
 }
 
 void main() {
+  testWidgets('Sessions respects both landscape insets exactly once', (
+    t,
+  ) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(844, 390);
+    t.view.padding = t.view.viewPadding = const FakeViewPadding(
+      left: 58,
+      right: 34,
+      bottom: 21,
+    );
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetPadding);
+    addTearDown(t.view.resetViewPadding);
+    final app = await _pumpSessionList(t, _CreatingServerFixture());
+    final list = find.byType(RefreshIndicator);
+    expect(t.getRect(list).left, 58);
+    expect(t.getRect(list).right, 810);
+    t.view.physicalSize = const Size(390, 844);
+    t.view.padding = t.view.viewPadding = const FakeViewPadding(
+      top: 58,
+      bottom: 34,
+    );
+    await t.pumpAndSettle();
+    expect(t.getRect(list).width, 390);
+    await _disposeSessionScreen(t, app);
+  });
+
   testWidgets('async connection replaces the connect empty state', (
     tester,
   ) async {
@@ -228,63 +217,156 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Connect server-1'), findsNothing);
-    expect(find.text('Create terminal session'), findsOneWidget);
+    expect(find.text('Terminal'), findsOneWidget);
+    expect(find.text('Remote Desktop'), findsNothing);
     expect(find.text('No sessions yet'), findsNothing);
     expect(motif.transport.connectCalls, 1);
     expect(motif.refreshes, 1);
   });
 
-  testWidgets('creating a session enters it immediately', (tester) async {
-    final motif = _CreatingServerFixture()
-      ..sessions = const [SessionInfo(name: 'dev', workdir: '~/dev')];
-
-    final app = await _pumpSessionList(tester, motif);
-
-    expect(find.text('Create terminal session'), findsOneWidget);
-    expect(find.text('dev'), findsOneWidget);
-
-    await tester.tap(find.text('Create terminal session'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('New session'), findsOneWidget);
-    await tester.enterText(_fieldWithLabel('Name'), 'build');
-    await tester.enterText(_fieldWithLabel('Working directory'), '~/build');
-    await tester.tap(find.text('Create'));
-    await _pumpUntilSessionScreen(tester);
-
-    expect(motif.created, [('build', '~/build')]);
-    expect(find.byType(SessionScreen), findsOneWidget);
-    final screen = tester.widget<SessionScreen>(find.byType(SessionScreen));
-    expect(screen.serverId, 'server-1');
-    expect(screen.session, 'build');
-    await _disposeSessionScreen(tester, app);
-  });
-
-  testWidgets('create session dialog pre-fills adjective fruit name', (
+  testWidgets('Terminal creates one workspace on demand even on double tap', (
     tester,
   ) async {
-    final motif = _CreatingServerFixture()
-      ..sessions = const [SessionInfo(name: 'dev', workdir: '~/dev')];
-
+    final motif = _CreatingServerFixture();
     final app = await _pumpSessionList(tester, motif);
-
-    await tester.tap(find.text('Create terminal session'));
-    await tester.pumpAndSettle();
-
-    final nameField = tester.widget<TextField>(_fieldWithLabel('Name'));
-    final generated = nameField.controller!.text;
-    final parts = generated.split('-');
-    expect(parts, hasLength(2));
-    expect(sessionNameAdjectives, contains(parts[0]));
-    expect(sessionNameFruits, contains(parts[1]));
-
-    await tester.tap(find.text('Create'));
+    expect(motif.created, isEmpty);
+    expect(find.text('Create terminal session'), findsNothing);
+    expect(find.byType(Dismissible), findsNothing);
+    await tester.tap(find.text('Terminal'));
+    await tester.tap(find.text('Terminal'));
     await _pumpUntilSessionScreen(tester);
-
-    expect(motif.created, [(generated, '~')]);
-    expect(find.byType(SessionScreen), findsOneWidget);
+    expect(motif.created, [('terminal', '~')]);
+    expect(
+      tester.widget<SessionScreen>(find.byType(SessionScreen)).session,
+      'terminal',
+    );
     await _disposeSessionScreen(tester, app);
   });
+
+  for (final names in [
+    ['dev'],
+    ['dev', 'terminal'],
+    ['prod', 'dev'],
+  ]) {
+    testWidgets('Terminal reuses a workspace from $names', (tester) async {
+      final motif = _CreatingServerFixture()
+        ..sessions = names.map((name) => SessionInfo(name: name));
+      final app = await _pumpSessionList(tester, motif);
+      expect(find.text('dev'), findsNothing);
+      expect(find.text('Terminal'), findsOneWidget);
+      await tester.tap(find.text('Terminal'));
+      await _pumpUntilSessionScreen(tester);
+      expect(motif.created, isEmpty);
+      expect(
+        tester.widget<SessionScreen>(find.byType(SessionScreen)).session,
+        names.last,
+      );
+      await _disposeSessionScreen(tester, app);
+    });
+  }
+
+  testWidgets('Codex-only server connects without listing terminals', (
+    tester,
+  ) async {
+    final motif = _CreatingServerFixture(
+      live: false,
+      onConnect: (_, {required force}) async => const PingInfo(
+        service: 'motif-server',
+        version: 'test',
+        capabilities: ['session_features_v1', 'codex_v1'],
+      ),
+    );
+    final app = await _pumpSessionList(tester, motif);
+    await tester.tap(find.text('Connect server-1'));
+    await tester.pumpAndSettle();
+    expect(find.text('Codex'), findsOneWidget);
+    expect(find.text('Terminal'), findsNothing);
+    expect(find.text('Remote Desktop'), findsNothing);
+    expect(motif.refreshes, 0);
+    await _disposeSessionScreen(tester, app);
+  });
+
+  for (final platform in [
+    TargetPlatform.iOS,
+    TargetPlatform.macOS,
+    TargetPlatform.linux,
+  ]) {
+    testWidgets('Desktop-only server respects client support on $platform', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = platform;
+      try {
+        final motif = _CreatingServerFixture();
+        motif.transport.lastPing = const PingInfo(
+          service: 'motif-server',
+          version: 'test',
+          capabilities: [
+            'session_features_v1',
+            'desktop_hevc_v1',
+            'desktop_session_v1',
+          ],
+        );
+        final app = await _pumpSessionList(tester, motif);
+        expect(
+          find.text('Remote Desktop'),
+          platform == TargetPlatform.linux ? findsNothing : findsOneWidget,
+        );
+        expect(find.text('Terminal'), findsNothing);
+        expect(find.text('Codex'), findsNothing);
+        if (platform != TargetPlatform.linux) {
+          await tester.tap(find.text('Remote Desktop'));
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const ValueKey('desktop-display-display:1')),
+            findsOneWidget,
+          );
+          expect(motif.refreshes, 0);
+          expect(app.existingWorkspace('server-1', 'terminal'), isNull);
+        }
+        expect(motif.created, isEmpty);
+        await _disposeSessionScreen(tester, app);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  }
+
+  for (final supported in [false, true]) {
+    testWidgets('Android desktop entry requires HEVC: $supported', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      const channel = MethodChannel('motif/desktop');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'supported');
+        return supported;
+      });
+      try {
+        final motif = _CreatingServerFixture();
+        motif.transport.lastPing = const PingInfo(
+          service: 'motif-server',
+          version: 'test',
+          capabilities: [
+            'session_features_v1',
+            'terminal_v1',
+            'desktop_hevc_v1',
+          ],
+        );
+        final app = await _pumpSessionList(tester, motif);
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Remote Desktop'),
+          supported ? findsOneWidget : findsNothing,
+        );
+        expect(find.text('Terminal'), findsOneWidget);
+        await _disposeSessionScreen(tester, app);
+      } finally {
+        messenger.setMockMethodCallHandler(channel, null);
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  }
 
   testWidgets('Codex is a server-level entry when capability is present', (
     tester,
@@ -307,104 +389,16 @@ void main() {
     app.dispose();
   });
 
-  testWidgets('session display name can be changed without changing identity', (
-    tester,
-  ) async {
-    final motif = _CreatingServerFixture()
-      ..sessions = const [SessionInfo(name: 'dev', workdir: '~/dev')];
-
-    await _pumpSessionList(tester, motif);
-    await tester.tap(find.byKey(const ValueKey('rename-session-server-1-dev')));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Rename session'), findsOneWidget);
-    await tester.enterText(
-      find.byKey(const ValueKey('rename-session-field')),
-      'Frontend work',
-    );
-    await tester.tap(find.byKey(const ValueKey('rename-session-save')));
-    await tester.pumpAndSettle();
-
-    expect(motif.renamed, [('dev', 'Frontend work')]);
-    expect(find.text('Frontend work'), findsOneWidget);
-    expect(find.text('dev'), findsNothing);
-  });
-
-  testWidgets('session rows show a terminal icon', (tester) async {
-    final motif = _CreatingServerFixture()
-      ..sessions = const [
-        SessionInfo(name: 'dev', workdir: '~/dev'),
-        SessionInfo(name: 'docs', workdir: '~/docs'),
-      ];
-
-    await _pumpSessionList(tester, motif);
-
-    expect(find.byIcon(Icons.terminal_rounded), findsNWidgets(2));
-  });
-
-  testWidgets('swipe destroy alert cancel keeps the session', (tester) async {
-    final motif = _DestroyingServerFixture()
-      ..sessions = const [SessionInfo(name: 'dev', workdir: '~/dev')];
-
-    await _pumpSessionList(tester, motif);
-    await tester.drag(find.text('dev'), const Offset(-600, 0));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Destroy "dev"?'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('dev'), findsOneWidget);
-    expect(motif.destroyed, isEmpty);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('swipe destroy confirms and removes the session', (tester) async {
-    final motif = _DestroyingServerFixture()
-      ..sessions = const [SessionInfo(name: 'dev', workdir: '~/dev')];
-
-    await _pumpSessionList(tester, motif);
-    await tester.drag(find.text('dev'), const Offset(-600, 0));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Destroy'));
-    await tester.pumpAndSettle();
-    await tester.pump(const Duration(milliseconds: 20));
-    await tester.pumpAndSettle();
-
-    expect(motif.destroyed, ['dev']);
-    expect(find.text('dev'), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('swipe destroy failure restores the session and reports it', (
-    tester,
-  ) async {
-    final motif = _DestroyingServerFixture(fail: true)
-      ..sessions = const [SessionInfo(name: 'dev', workdir: '~/dev')];
-
-    await _pumpSessionList(tester, motif);
-    await tester.drag(find.text('dev'), const Offset(-600, 0));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Destroy'));
-    await tester.pumpAndSettle();
-    await tester.pump(const Duration(milliseconds: 20));
-    await tester.pump();
-    await tester.pump();
-
-    expect(motif.destroyed, ['dev']);
-    expect(find.text('dev'), findsOneWidget);
-    expect(find.textContaining('Destroy failed:'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-
-    // Let the toast's auto-dismiss timer complete before test teardown.
-    await tester.pump(const Duration(seconds: 3));
-  });
-
   testWidgets('groups sessions by connected server', (tester) async {
     final dev = _CreatingServerFixture()
       ..sessions = const [SessionInfo(name: 'dev-shell', workdir: '~/dev')];
     final prod = _CreatingServerFixture()
       ..sessions = const [SessionInfo(name: 'prod-shell', workdir: '~/prod')];
+    prod.transport.lastPing = const PingInfo(
+      service: 'motif-server',
+      version: 'test',
+      capabilities: ['session_features_v1', 'codex_v1'],
+    );
     final app = await _appStateFor({'dev': dev, 'prod': prod});
 
     await tester.pumpWidget(
@@ -420,8 +414,12 @@ void main() {
 
     expect(find.text('DEV'), findsOneWidget);
     expect(find.text('PROD'), findsOneWidget);
-    expect(find.text('dev-shell'), findsOneWidget);
-    expect(find.text('prod-shell'), findsOneWidget);
+    expect(find.byKey(const ValueKey('open-terminal-dev')), findsOneWidget);
+    expect(find.byKey(const ValueKey('open-terminal-prod')), findsNothing);
+    expect(find.byKey(const ValueKey('open-codex-dev')), findsNothing);
+    expect(find.byKey(const ValueKey('open-codex-prod')), findsOneWidget);
+    expect(find.text('Remote Desktop'), findsNothing);
+    await _disposeSessionScreen(tester, app);
   });
 
   testWidgets('refreshes one server from section header action', (

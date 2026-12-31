@@ -26,6 +26,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    DesktopVideo.register(flutterViewController.registrar(forPlugin: "MotifDesktop"))
 
     // Dart drives show/hide over this channel. With a window visible the app is
     // a regular Dock app; once every window is hidden it drops to a tray-only

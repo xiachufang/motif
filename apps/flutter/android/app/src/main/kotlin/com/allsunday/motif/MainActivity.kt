@@ -8,8 +8,17 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var desktop: DesktopVideo? = null
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        desktop?.dispose()
+        desktop = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        desktop = DesktopVideo(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "motif/browser")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

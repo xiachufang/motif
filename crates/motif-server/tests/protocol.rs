@@ -19,9 +19,7 @@ use common::{b64_decode, b64_encode, init_git_repo, TestClient, TestServer};
 use flate2::read::ZlibDecoder;
 use futures_util::{SinkExt, StreamExt};
 use http::HeaderValue;
-use motif_proto::capture::{
-    CaptureDisplay, CaptureTarget, CaptureTargetKind, TakeParams, TargetsResult,
-};
+use motif_proto::capture::{CaptureDisplay, TargetsResult};
 use motif_proto::event::Event;
 use motif_proto::{
     codex as pcodex, fs as pfs, git as pgit, pty as ppty, session as ses, view as pview,
@@ -68,10 +66,6 @@ fn shell_line(unix: &str, windows: &str) -> Vec<u8> {
 struct FakeCaptureBackend;
 
 impl motif_server::capture::CaptureBackend for FakeCaptureBackend {
-    fn supported_in_build(&self) -> bool {
-        true
-    }
-
     fn targets(&self) -> Result<TargetsResult, motif_proto::error::RpcError> {
         Ok(TargetsResult {
             available: true,
@@ -86,67 +80,67 @@ impl motif_server::capture::CaptureBackend for FakeCaptureBackend {
                 scale_factor_milli: 1000,
                 primary: true,
             }],
-            windows: vec![],
-            app_icons_png_b64: Default::default(),
-        })
-    }
-
-    fn capture(
-        &self,
-        target: &CaptureTarget,
-    ) -> Result<motif_server::capture::CapturedImage, motif_proto::error::RpcError> {
-        assert_eq!(target.kind, CaptureTargetKind::Display);
-        assert_eq!(target.id, "display:7");
-        Ok(motif_server::capture::CapturedImage {
-            png: b"\x89PNG\r\n\x1a\nfixture".to_vec(),
-            width: 1280,
-            height: 720,
         })
     }
 }
 
 #[tokio::test]
-async fn screen_capture_is_advertised_and_returns_raw_png() {
+async fn desktop_lists_displays_without_screenshot_rpc() {
     let capture = Arc::new(motif_server::capture::CaptureService::new(
         true,
         Arc::new(FakeCaptureBackend),
     ));
     let server = TestServer::start_with_capture(capture).await;
     let ping = server.ping().await.unwrap();
-    assert!(ping
+    assert!(!ping
         .capabilities
         .iter()
         .any(|value| value == "screen_capture_v1"));
+    assert!(ping
+        .capabilities
+        .iter()
+        .any(|value| value == "desktop_hevc_v1"));
+
+    let targets: TargetsResult = server.call("capture.targets", json!({})).await.unwrap();
+    assert!(targets.available);
+    assert_eq!(targets.displays[0].id, "display:7");
 
     let dir = TempDir::new().unwrap();
     let client = TestClient::connect_no_events(&server, "capture", dir.path())
         .await
         .unwrap();
-    let targets: TargetsResult = client.call("capture.targets", json!({})).await.unwrap();
-    assert!(targets.available);
-    assert_eq!(targets.displays[0].id, "display:7");
-
-    let (status, headers, body) = client
-        .capture_raw(TakeParams {
-            target: CaptureTarget {
-                kind: CaptureTargetKind::Display,
-                id: "display:7".into(),
-            },
-            include_cursor: false,
-        })
+    let (status, body) = client
+        .call_raw(
+            "capture.take",
+            json!({"target":{"kind":"display","id":"display:7"}}),
+        )
         .await
         .unwrap();
-    assert_eq!(status, http::StatusCode::OK);
-    assert_eq!(headers[http::header::CONTENT_TYPE], "image/png");
-    assert_eq!(headers[http::header::CACHE_CONTROL], "no-store");
-    assert_eq!(&body[..8], b"\x89PNG\r\n\x1a\n");
+    assert!(!status.is_success());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap()["code"],
+        -32601
+    );
 }
 
 #[tokio::test]
 async fn disabled_screen_capture_is_not_advertised() {
     let server = TestServer::start().await;
     let ping = server.ping().await.unwrap();
-    assert!(ping.capabilities.iter().any(|value| value == "codex_v1"));
+    for feature in ["session_features_v1", "terminal_v1"] {
+        assert!(ping.capabilities.iter().any(|value| value == feature));
+    }
+    assert!(!ping
+        .capabilities
+        .iter()
+        .any(|value| value == "desktop_hevc_v1"));
+    // The test server disables auto-install. Match the actual host instead
+    // of requiring a Codex installation on CI.
+    use motif_server::codex_app_server::{CodexLauncher, SystemCodexLauncher};
+    assert_eq!(
+        ping.capabilities.iter().any(|value| value == "codex_v1"),
+        SystemCodexLauncher::default().available(),
+    );
     assert!(!ping
         .capabilities
         .iter()
@@ -1951,4 +1945,114 @@ async fn tcp_ws_server_scoped_links_require_auth_and_forward_without_attachment(
     assert_eq!(reply.into_data(), Bytes::from_static(b"pong"));
     let _ = ws.close(None).await;
     echo.await.unwrap();
+}
+
+#[cfg(all(target_os = "macos", feature = "screen-capture"))]
+#[tokio::test]
+async fn desktop_capture_requires_auth_and_separate_opt_in() {
+    let server = TestServer::start().await;
+    for (token, expected) in [("invalid", 401), (server.token.as_str(), 403)] {
+        let url = format!(
+            "ws://{}/desktop?session=invalid&display=1&token={token}",
+            server.addr
+        );
+        match tokio_tungstenite::connect_async(url).await {
+            Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+                assert_eq!(response.status().as_u16(), expected);
+            }
+            _ => panic!("expected desktop upgrade rejection"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn desktop_only_is_independent_of_terminal_and_codex() {
+    let server = TestServer::start_mode(
+        Arc::new(motif_server::capture::CaptureService::new(
+            true,
+            Arc::new(FakeCaptureBackend),
+        )),
+        true,
+    )
+    .await;
+    let caps = server.ping().await.unwrap().capabilities;
+    assert!(caps.iter().any(|v| v == "desktop_hevc_v1"));
+    assert!(!caps.iter().any(|v| v == "terminal_v1" || v == "codex_v1"));
+    let targets: TargetsResult = server.call("capture.targets", json!({})).await.unwrap();
+    assert!(targets.available);
+    for method in [
+        "session.list",
+        "session.create",
+        "session.attach",
+        "fs.list",
+        "codex.status",
+    ] {
+        assert!(server
+            .call::<_, serde_json::Value>(method, json!({}))
+            .await
+            .is_err());
+    }
+    for path in ["/events", "/pty/1", "/codex", "/tcp"] {
+        assert!(tokio_tungstenite::connect_async(format!(
+            "ws://{}{path}?token={}",
+            server.addr, server.token
+        ))
+        .await
+        .is_err());
+    }
+}
+
+#[cfg(all(target_os = "macos", feature = "screen-capture"))]
+#[tokio::test]
+async fn desktop_control_rebinds_only_its_own_stream_and_stops_without_video() {
+    let server = TestServer::start_mode(
+        Arc::new(motif_server::capture::CaptureService::new(
+            true,
+            Arc::new(FakeCaptureBackend),
+        )),
+        true,
+    )
+    .await;
+    let base = format!("ws://{}/desktop/control", server.addr);
+    let url = format!("{base}?token={}", server.token);
+    assert!(tokio_tungstenite::connect_async(&base).await.is_err());
+    let (mut first, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    let hello: serde_json::Value =
+        serde_json::from_slice(&first.next().await.unwrap().unwrap().into_data()).unwrap();
+    let key = hello["desktop"].as_str().unwrap();
+    assert!(
+        tokio_tungstenite::connect_async(format!("{url}&resume=invalid"))
+            .await
+            .is_err()
+    );
+    assert!(tokio_tungstenite::connect_async(format!(
+        "ws://{}/desktop?display=1&desktop=bad&token={}",
+        server.addr, server.token
+    ))
+    .await
+    .is_err());
+    first.close(None).await.unwrap();
+    let (mut second, _) = tokio_tungstenite::connect_async(format!("{url}&resume={key}"))
+        .await
+        .unwrap();
+    let resumed: serde_json::Value =
+        serde_json::from_slice(&second.next().await.unwrap().unwrap().into_data()).unwrap();
+    assert_eq!(resumed, hello);
+    second
+        .send(Message::Text(
+            json!({"stream":hello["stream"],"op":"stop"})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(2), second.next())
+        .await
+        .unwrap();
+    assert!(
+        tokio_tungstenite::connect_async(format!("{url}&resume={key}"))
+            .await
+            .is_err()
+    );
+    assert!(tokio_tungstenite::connect_async(url).await.is_ok());
 }

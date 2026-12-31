@@ -1,29 +1,41 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'desktop_stream_settings.dart';
+import 'desktop_view.dart';
+import 'virtual_desktop.dart';
 
 import '../../models/motif_proto.dart';
-import '../../state/workspace/workspace_api.dart';
+import '../../net/desktop_connection.dart';
+import '../../state/server/remote_desktop_controller.dart';
 import '../theme/motif_theme.dart';
 
-/// Pushes a target-selection page. Choosing a remote display or window pushes
-/// a second, zoomable screenshot page on top of it.
-Future<void> showScreenCaptureFlow(
+bool get supportsRemoteDesktopClient =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.macOS);
+
+Future<void> showRemoteDesktop(
   BuildContext context,
-  WorkspaceApi workspace,
-) async {
+  RemoteDesktop desktop, {
+  required String serverId,
+}) async {
   await Navigator.of(context).push<void>(
     MaterialPageRoute(
-      builder: (_) => _CaptureTargetPicker(workspace: workspace),
+      builder: (_) =>
+          _CaptureTargetPicker(desktop: desktop, serverId: serverId),
     ),
   );
 }
 
 class _CaptureTargetPicker extends StatefulWidget {
-  const _CaptureTargetPicker({required this.workspace});
-
-  final WorkspaceApi workspace;
+  const _CaptureTargetPicker({required this.desktop, required this.serverId});
+  final String serverId;
+  final RemoteDesktop desktop;
 
   @override
   State<_CaptureTargetPicker> createState() => _CaptureTargetPickerState();
@@ -33,7 +45,11 @@ class _CaptureTargetPickerState extends State<_CaptureTargetPicker> {
   CaptureTargetsResult? _targets;
   Object? _error;
   bool _loading = true;
-  String _query = '';
+  static const _fpsKey = 'desktop.fps';
+  int _fps = 60;
+  DesktopEncoder _encoder = DesktopEncoder.bitrate;
+  String get _encoderKey => 'desktop.encoder.${widget.serverId}';
+  SharedPreferences? _prefs;
 
   @override
   void initState() {
@@ -47,7 +63,23 @@ class _CaptureTargetPickerState extends State<_CaptureTargetPicker> {
       _error = null;
     });
     try {
-      final targets = await widget.workspace.captureTargets();
+      final targets = await widget.desktop.captureTargets();
+      if (!mounted) return;
+      if (_prefs == null) {
+        _prefs = await SharedPreferences.getInstance();
+        final savedEncoder = _prefs!.getString(_encoderKey);
+        if (savedEncoder == 'auto') {
+          unawaited(
+            _prefs!.setString(_encoderKey, DesktopEncoder.bitrate.name),
+          );
+        }
+        _encoder = DesktopEncoder.values.firstWhere(
+          (mode) => mode.name == savedEncoder,
+          orElse: () => DesktopEncoder.bitrate,
+        );
+        final saved = _prefs!.getInt(_fpsKey);
+        if (saved != null && desktopFrameRates.contains(saved)) _fps = saved;
+      }
       if (!mounted) return;
       setState(() {
         _targets = targets;
@@ -62,6 +94,23 @@ class _CaptureTargetPickerState extends State<_CaptureTargetPicker> {
     }
   }
 
+  bool get _supportsQuality => widget.desktop.supports('desktop_quality_v1');
+
+  DesktopEncoder? get _requestedEncoder {
+    if (!widget.desktop.supports('desktop_encoder_v1')) {
+      return null;
+    }
+    if (_encoder == DesktopEncoder.quality && !_supportsQuality) {
+      return DesktopEncoder.bitrate;
+    }
+    return _encoder;
+  }
+
+  void _setEncoder(DesktopEncoder mode) {
+    setState(() => _encoder = mode);
+    unawaited(_prefs?.setString(_encoderKey, mode.name));
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.motif;
@@ -69,7 +118,7 @@ class _CaptureTargetPickerState extends State<_CaptureTargetPicker> {
       key: const ValueKey('capture-target-picker'),
       backgroundColor: c.background,
       appBar: AppBar(
-        title: const Text('Capture screen'),
+        title: const Text('Remote Desktop'),
         backgroundColor: c.background,
         surfaceTintColor: Colors.transparent,
         actions: [
@@ -81,16 +130,7 @@ class _CaptureTargetPickerState extends State<_CaptureTargetPicker> {
           ),
         ],
       ),
-      body: _buildBody(context),
-    );
-  }
-
-  Future<void> _openTarget(CaptureTarget target) async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) =>
-            _ScreenCaptureViewer(workspace: widget.workspace, target: target),
-      ),
+      body: SafeArea(top: false, child: _buildBody(context)),
     );
   }
 
@@ -103,7 +143,7 @@ class _CaptureTargetPickerState extends State<_CaptureTargetPicker> {
       return _CaptureMessage(
         icon: Icons.error_outline,
         iconColor: c.danger,
-        title: 'Could not load capture targets',
+        title: 'Could not load displays',
         detail: '$error',
         action: FilledButton.icon(
           onPressed: () => unawaited(_load()),
@@ -116,32 +156,46 @@ class _CaptureTargetPickerState extends State<_CaptureTargetPicker> {
     final targets = _targets;
     if (targets == null || !targets.available) {
       return _CaptureMessage(
-        icon: Icons.screenshot_monitor_outlined,
+        icon: Icons.monitor_outlined,
         iconColor: c.textTertiary,
-        title: 'Screen capture is unavailable',
+        title: 'Remote Desktop is unavailable',
         detail:
             targets?.reason ??
-            'Enable screen capture on the server and reconnect.',
+            'Enable live desktop control on the Mac and reconnect.',
       );
     }
 
-    final query = _query.trim().toLowerCase();
-    final windows = query.isEmpty
-        ? targets.windows
-        : targets.windows
-              .where(
-                (target) => [
-                  target.name,
-                  target.appName ?? '',
-                  target.title ?? '',
-                ].any((value) => value.toLowerCase().contains(query)),
-              )
-              .toList(growable: false);
-    if (targets.displays.isEmpty && targets.windows.isEmpty) {
+    final open = supportsRemoteDesktopClient ? widget.desktop.display : null;
+    if (open == null) {
+      return _CaptureMessage(
+        icon: Icons.monitor_outlined,
+        iconColor: c.textTertiary,
+        title: 'Remote Desktop is unavailable',
+        detail: 'Enable live desktop control on the Mac and reconnect.',
+      );
+    }
+    final requestedEncoder = _requestedEncoder;
+    void openDisplay(CaptureTarget target) {
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => DesktopView(
+            target: target,
+            cancelOpen: widget.desktop.close,
+            open: (display) =>
+                open(display, fps: _fps, encoder: requestedEncoder),
+          ),
+        ),
+      );
+    }
+
+    final virtual = widget.desktop.supports('desktop_virtual_v1')
+        ? widget.desktop.virtualDisplay
+        : null;
+    if (virtual == null && targets.displays.isEmpty) {
       return _CaptureMessage(
         icon: Icons.layers_clear_outlined,
         iconColor: c.textTertiary,
-        title: 'No screens or windows found',
+        title: 'No displays found',
         detail:
             targets.reason ?? 'Check the server screen-recording permission.',
         action: FilledButton.icon(
@@ -173,54 +227,84 @@ class _CaptureTargetPickerState extends State<_CaptureTargetPicker> {
               style: MotifType.subhead.copyWith(color: c.textSecondary),
             ),
           ),
-        if (targets.windows.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              MotifSpacing.lg,
-              MotifSpacing.md,
-              MotifSpacing.lg,
-              MotifSpacing.xs,
-            ),
-            child: TextField(
-              key: const ValueKey('capture-window-search'),
-              decoration: const InputDecoration(
-                hintText: 'Search windows',
-                prefixIcon: Icon(Icons.search),
-                isDense: true,
-              ),
-              onChanged: (value) => setState(() => _query = value),
-            ),
-          ),
         Expanded(
           child: ListView(
             primary: true,
             padding: const EdgeInsets.only(bottom: MotifSpacing.lg),
             children: [
-              if (targets.displays.isNotEmpty) ...[
-                const _CaptureSectionLabel('Displays'),
-                for (final target in targets.displays)
-                  _CaptureTargetTile(
-                    target: target,
-                    onTap: () => unawaited(_openTarget(target)),
+              if (virtual != null)
+                ListTile(
+                  leading: const Icon(Icons.phone_iphone),
+                  title: const Text('Virtual display'),
+                  subtitle: const Text(
+                    'Set orientation, resolution and frame rate',
                   ),
-              ],
-              if (targets.windows.isNotEmpty) ...[
-                const _CaptureSectionLabel('Windows'),
-                if (windows.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(MotifSpacing.xl),
-                    child: Text(
-                      'No windows match your search.',
-                      textAlign: TextAlign.center,
-                      style: MotifType.body.copyWith(color: c.textTertiary),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => showVirtualDesktop(
+                    context,
+                    virtual,
+                    cancelOpen: widget.desktop.close,
+                    encoder: requestedEncoder,
+                    onEncoder: _setEncoder,
+                    supportsQuality: _supportsQuality,
+                    supportsMirror: widget.desktop.supports(
+                      'desktop_mirror_v1',
                     ),
-                  )
-                else
-                  for (final target in windows)
-                    _CaptureTargetTile(
-                      target: target,
-                      onTap: () => unawaited(_openTarget(target)),
+                    supportsNarrow: widget.desktop.supports(
+                      'desktop_narrow_1x_v1',
                     ),
+                  ),
+                ),
+              if (targets.displays.isNotEmpty) ...[
+                Row(
+                  children: [
+                    const Expanded(child: _CaptureSectionLabel('Displays')),
+                    Flexible(
+                      flex: 2,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: Tooltip(
+                          message: 'Display settings',
+                          child: TextButton.icon(
+                            icon: const Icon(Icons.tune_rounded, size: 18),
+                            label: Text(
+                              requestedEncoder == null
+                                  ? '$_fps FPS'
+                                  : '$_fps FPS · ${requestedEncoder.summary}',
+                              style: MotifType.subhead,
+                            ),
+                            onPressed: () => showDisplaySettings(
+                              context,
+                              fps: _fps,
+                              encoder: requestedEncoder,
+                              supportsQuality: _supportsQuality,
+                              onEncoder: _setEncoder,
+                              onRate: (rate) {
+                                setState(() => _fps = rate);
+                                unawaited(_prefs?.setInt(_fpsKey, rate));
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                for (final target in targets.displays)
+                  ListTile(
+                    key: ValueKey('desktop-display-${target.id}'),
+                    leading: const Icon(Icons.monitor_outlined),
+                    title: Text(
+                      target.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      '${target.width} × ${target.height}${target.primary ? " · Primary" : ""}',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => openDisplay(target),
+                  ),
               ],
             ],
           ),
@@ -248,96 +332,6 @@ class _CaptureSectionLabel extends StatelessWidget {
         label.toUpperCase(),
         style: MotifType.overline.copyWith(color: context.motif.textTertiary),
       ),
-    );
-  }
-}
-
-class _CaptureTargetTile extends StatelessWidget {
-  const _CaptureTargetTile({required this.target, required this.onTap});
-
-  final CaptureTarget target;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.motif;
-    final badge = target.primary
-        ? 'Primary'
-        : target.focused
-        ? 'Focused'
-        : null;
-    final dimensions = target.width > 0 && target.height > 0
-        ? '${target.width} × ${target.height}'
-        : null;
-    final isWindow = target.kind == CaptureTargetKind.window;
-    final subtitleParts = isWindow
-        ? <String>[?target.title]
-        : <String>[?dimensions, ?badge];
-    return ListTile(
-      key: ValueKey('capture-target-${target.kind.name}-${target.id}'),
-      leading: isWindow
-          ? _AppIcon(target: target)
-          : const Icon(Icons.monitor_outlined),
-      title: Text(
-        isWindow ? target.appName ?? target.name : target.name,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      subtitle: subtitleParts.isEmpty
-          ? isWindow
-                ? Text(
-                    'Untitled window',
-                    style: TextStyle(color: c.textTertiary),
-                  )
-                : null
-          : Text(
-              subtitleParts.join(' · '),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: onTap,
-    );
-  }
-}
-
-class _AppIcon extends StatelessWidget {
-  const _AppIcon({required this.target});
-
-  final CaptureTarget target;
-
-  @override
-  Widget build(BuildContext context) {
-    final bytes = target.appIconPng;
-    if (bytes == null || bytes.isEmpty) return _fallback(context);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(MotifRadius.xs),
-      child: Image.memory(
-        bytes,
-        key: ValueKey('capture-app-icon-${target.appName}'),
-        width: 36,
-        height: 36,
-        fit: BoxFit.contain,
-        errorBuilder: (_, _, _) => _fallback(context),
-      ),
-    );
-  }
-
-  Widget _fallback(BuildContext context) {
-    final c = context.motif;
-    final appName = target.appName?.trim() ?? '';
-    final initial = appName.isEmpty
-        ? '?'
-        : appName.characters.first.toUpperCase();
-    return Container(
-      width: 36,
-      height: 36,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: c.accentFill(),
-        borderRadius: BorderRadius.circular(MotifRadius.xs),
-      ),
-      child: Text(initial, style: MotifType.headline.copyWith(color: c.accent)),
     );
   }
 }
@@ -385,122 +379,6 @@ class _CaptureMessage extends StatelessWidget {
             ],
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _ScreenCaptureViewer extends StatefulWidget {
-  const _ScreenCaptureViewer({required this.workspace, required this.target});
-
-  final WorkspaceApi workspace;
-  final CaptureTarget target;
-
-  @override
-  State<_ScreenCaptureViewer> createState() => _ScreenCaptureViewerState();
-}
-
-class _ScreenCaptureViewerState extends State<_ScreenCaptureViewer> {
-  Uint8List? _image;
-  Object? _error;
-  bool _loading = true;
-  int _requestGeneration = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_capture());
-  }
-
-  Future<void> _capture() async {
-    final generation = ++_requestGeneration;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final image = await widget.workspace.capture(widget.target);
-      if (!mounted || generation != _requestGeneration) return;
-      setState(() {
-        _image = image;
-        _loading = false;
-      });
-    } catch (error) {
-      if (!mounted || generation != _requestGeneration) return;
-      setState(() {
-        _error = error;
-        _loading = false;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.motif;
-    return Scaffold(
-      key: const ValueKey('screen-capture-viewer'),
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        title: Text(
-          widget.target.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        backgroundColor: c.background,
-        surfaceTintColor: Colors.transparent,
-        actions: [
-          IconButton(
-            key: const ValueKey('retake-screen-capture'),
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Capture again',
-            onPressed: _loading ? null : () => unawaited(_capture()),
-          ),
-        ],
-      ),
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (_image case final image?)
-            InteractiveViewer(
-              minScale: 0.5,
-              maxScale: 8,
-              boundaryMargin: const EdgeInsets.all(80),
-              child: Center(
-                child: Image.memory(
-                  image,
-                  key: const ValueKey('screen-capture-image'),
-                  fit: BoxFit.contain,
-                  gaplessPlayback: true,
-                  errorBuilder: (context, error, _) => _CaptureMessage(
-                    icon: Icons.broken_image_outlined,
-                    iconColor: c.danger,
-                    title: 'Could not display screenshot',
-                    detail: '$error',
-                  ),
-                ),
-              ),
-            ),
-          if (_error case final error?)
-            ColoredBox(
-              color: c.background,
-              child: _CaptureMessage(
-                icon: Icons.error_outline,
-                iconColor: c.danger,
-                title: 'Screenshot failed',
-                detail: '$error',
-                action: FilledButton.icon(
-                  onPressed: () => unawaited(_capture()),
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Retry'),
-                ),
-              ),
-            ),
-          if (_loading)
-            ColoredBox(
-              color: Colors.black.withValues(alpha: _image == null ? 1 : 0.5),
-              child: const Center(child: CircularProgressIndicator()),
-            ),
-        ],
       ),
     );
   }

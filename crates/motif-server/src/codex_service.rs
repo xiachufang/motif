@@ -108,6 +108,10 @@ impl CodexService {
         Arc::clone(&self.observer)
     }
 
+    pub(crate) fn available(&self) -> bool {
+        self.launcher.available() || self.is_running()
+    }
+
     pub fn is_running(&self) -> bool {
         self.runtime
             .lock()

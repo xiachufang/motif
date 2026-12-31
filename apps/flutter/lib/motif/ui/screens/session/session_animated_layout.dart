@@ -75,7 +75,7 @@ class _AnimatedSidebarLayoutState extends State<_AnimatedSidebarLayout>
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
+    final layout = AnimatedBuilder(
       animation: _progress,
       builder: (context, _) {
         final fraction = _progress.value;
@@ -110,5 +110,7 @@ class _AnimatedSidebarLayoutState extends State<_AnimatedSidebarLayout>
         );
       },
     );
+    // The app bar and keyboard-anchored bottom bar handle vertical insets.
+    return SafeArea(top: false, bottom: false, child: layout);
   }
 }

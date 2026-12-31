@@ -4,8 +4,10 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:motif/motif/models/motif_proto.dart';
 import 'package:motif/motif/models/settings.dart';
+import 'package:motif/motif/net/desktop_connection.dart';
+import 'package:motif/motif/state/server/remote_desktop_controller.dart';
+import 'package:motif/motif/state/server/server_transport.dart';
 import 'package:motif/motif/net/proxy_client.dart';
 import 'package:motif/motif/net/rpc_session_transport.dart';
 import 'package:motif/motif/state/server/server_connection_pool.dart';
@@ -17,6 +19,118 @@ void main() {
   tearDown(() {
     _httpClientFactory = null;
     _webSocketFactory = null;
+  });
+
+  test('only a virtual mirror requests Mac display reconfiguration', () async {
+    _httpClientFactory = () => MockClient((_) async => fail('no terminal RPC'));
+    final queries = <Map<String, String>>[];
+    _webSocketFactory = (url) {
+      final uri = Uri.parse(url);
+      if (uri.path == '/desktop/control') {
+        return _FakeWebSocketChannel((_) {})
+          ..addIncoming('{"desktop":"lease","stream":"x"}');
+      }
+      if (uri.path == '/desktop') queries.add(uri.queryParameters);
+      return _FakeWebSocketChannel((_) {});
+    };
+    final pool = _pool();
+    final rpc = RemoteDesktopController(PoolServerTransport(pool), () => pool);
+    addTearDown(rpc.close);
+    for (final mirror in [true, false]) {
+      final link = await rpc.openVirtualDesktop(
+        440,
+        860,
+        false,
+        60,
+        mirror: mirror,
+      );
+      link.close();
+    }
+    expect(queries.first['encoder'], 'bitrate');
+    expect(queries.last['encoder'], 'bitrate');
+    expect(queries.first['display'], '0');
+    expect(queries.first['width'], '440');
+    expect(queries.first['height'], '860');
+    expect(queries.first['mirror'], 'true');
+    expect(queries.last.containsKey('mirror'), isFalse);
+  });
+
+  test('desktop restores control without attachment, replaying only cursor and decoded ACK', () async {
+    _httpClientFactory = () => MockClient((_) async => fail('no terminal RPC'));
+    int binds = 0;
+    final controls = <Map>[];
+    late _FakeWebSocketChannel video, events;
+    _webSocketFactory = (url) {
+      final uri = Uri.parse(url);
+      expect(uri.queryParameters.containsKey('session'), isFalse);
+      if (uri.path == '/desktop/control') {
+        expect(uri.queryParameters['resume'], binds++ == 0 ? null : 'lease');
+        return events = _FakeWebSocketChannel((m) {
+          if (m != 'ping') controls.add(jsonDecode(m as String) as Map);
+        })..addIncoming('{"desktop":"lease","stream":"x"}');
+      }
+      expect(uri.path, '/desktop');
+      expect(uri.queryParameters['display'], '42');
+      expect(uri.queryParameters['fps'], '120');
+      expect(uri.queryParameters['encoder'], 'original');
+      expect(uri.queryParameters['desktop'], 'lease');
+      return video = _FakeWebSocketChannel(
+        (_) => fail('control on video socket'),
+      );
+    };
+    final pool = _pool();
+    final rpc = RemoteDesktopController(PoolServerTransport(pool), () => pool);
+    addTearDown(rpc.close);
+    final link = await rpc.openDesktop(
+      'display:42',
+      fps: 120,
+      encoder: DesktopEncoder.original,
+    );
+    final release = Completer<void>();
+    final decoded = <int>[];
+    final run = link.run((data) async {
+      decoded.add(data[3]);
+      await release.future;
+    });
+    video.addIncoming('{"stream":"x"}');
+    video.addIncoming([0, 0, 0, 1, 0, 100, 0, 100, 1, 42]);
+    video.addIncoming([0, 0, 0, 2, 0, 100, 0, 100, 0, 42]);
+    await Future<void>.delayed(Duration.zero);
+    expect(decoded, [1]);
+    expect(controls.removeAt(0)['op'], 'cursor');
+    events.addIncoming(
+      'cursor:{"stream":"x","input":0,"visible":true,"x":0.2,"y":0.7}',
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(link.cursor.position, const Offset(.2, .7));
+    expect(link.send('tap', {'x': 0.5, 'y': 0.5}), isTrue);
+    expect(controls.single['stream'], 'x');
+    expect(controls.single['pointer'], 1);
+    events.addIncoming(
+      'cursor:{"stream":"x","input":1,"visible":true,"x":0.5,"y":0.5}',
+    );
+    events.addIncoming(
+      'cursor:{"stream":"x","input":0,"visible":false,"x":0,"y":0}',
+    );
+    events.addIncoming(
+      'cursor:{"stream":"other","input":1,"visible":false,"x":0,"y":0}',
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(link.cursor.position, const Offset(.5, .5));
+    release.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(decoded, [1, 2]);
+    expect(controls.skip(1).map((c) => c['seq']), [1, 2]);
+    controls.clear();
+    await events.closeIncoming();
+    await Future<void>.delayed(Duration.zero);
+    expect(binds, 2);
+    expect(controls.map((c) => c['op']), ['cursor', 'ack']);
+    expect(controls.last['seq'], 2);
+    video.addIncoming([0, 0, 0, 4, 0, 100, 0, 100, 0, 42]);
+    await expectLater(run, throwsFormatException);
+    expect(controls.last['op'], 'stop');
+    expect(decoded, [1, 2]);
   });
 
   test('probes events and PTYs and reopens only a failed PTY stream', () async {
@@ -301,56 +415,12 @@ void main() {
       await rpc.close();
     },
   );
-
-  test(
-    'captureImage sends the tagged target and returns raw PNG bytes',
-    () async {
-      _httpClientFactory = () => MockClient((request) async {
-        if (request.url.path == '/rpc/session.attach') {
-          return http.Response(
-            jsonEncode({'client_id': 'client-1', 'last_seq': 0}),
-            200,
-            headers: {'x-motif-session': 'sid-1'},
-          );
-        }
-        expect(request.url.path, '/rpc/capture.take');
-        expect(request.headers['authorization'], 'Bearer token');
-        expect(request.headers['x-motif-session'], 'sid-1');
-        expect(request.headers['accept'], 'image/png');
-        expect(jsonDecode(request.body), {
-          'target': {'kind': 'window', 'id': 'window:42'},
-          'include_cursor': false,
-        });
-        return http.Response.bytes(
-          <int>[0x89, 0x50, 0x4e, 0x47],
-          200,
-          headers: {'content-type': 'image/png'},
-        );
-      });
-      _webSocketFactory = (_) => _FakeWebSocketChannel((_) {});
-
-      final rpc = _newRpc();
-      await rpc.call('session.attach', {'name': 'dev'});
-      final bytes = await rpc.captureImage(
-        const CaptureTarget(
-          kind: CaptureTargetKind.window,
-          id: 'window:42',
-          name: 'Editor',
-          width: 800,
-          height: 600,
-        ),
-      );
-
-      expect(bytes, <int>[0x89, 0x50, 0x4e, 0x47]);
-      await rpc.close();
-    },
-  );
 }
 
 http.Client Function()? _httpClientFactory;
 WebSocketChannel Function(String url)? _webSocketFactory;
 
-RpcSessionTransport _newRpc() {
+ServerConnectionPool _pool() {
   const server = MotifServer(
     id: 'test-server',
     name: 'Test server',
@@ -366,13 +436,20 @@ RpcSessionTransport _newRpc() {
     stopForwarder: (_) async {},
     forgetLearnedRoute: (_) {},
     httpClientFactory: (_, _) => _PingClient(_httpClientFactory!.call()),
-    webSocketConnector:
-        ({required uri, required headers, required proxy, required certPin}) =>
-            _webSocketFactory!.call(uri.toString()),
+    webSocketConnector: ({
+      required uri,
+      required headers,
+      required proxy,
+      required certPin,
+    }) => _webSocketFactory!.call(uri.toString()),
   );
   addTearDown(pool.dispose);
+  return pool;
+}
+
+RpcSessionTransport _newRpc() {
   return RpcSessionTransport(
-    pool.acquire(
+    _pool().acquire(
       ownerId: 'session:test',
       ownerKind: ConnectionOwnerKind.session,
     ),

@@ -18,6 +18,8 @@ pub mod codex_service;
 pub mod codex_ws;
 pub mod config;
 pub mod conn_registry;
+#[cfg(any(test, all(target_os = "macos", feature = "screen-capture")))]
+mod desktop;
 pub mod devices;
 pub mod embed;
 pub mod events_ws;
@@ -493,14 +495,19 @@ pub async fn start(cfg: ServerConfig) -> anyhow::Result<RunningServer> {
     );
 
     let state = ws::AppState {
+        desktop_only: cfg.desktop_only,
         manager: manager.clone(),
         codex: codex.clone(),
         auth: Arc::new(token_store),
         conns: conns.clone(),
         devices: device_state.clone(),
-        capture: capture::CaptureService::system(cfg.allow_screen_capture),
+        capture: capture::CaptureService::configured(cfg.allow_remote_desktop),
         rzv_direct: cfg.rzv_direct.clone(),
     };
+    #[cfg(all(target_os = "macos", feature = "screen-capture"))]
+    let shutdown = state.capture.sessions.shutdown.clone();
+    #[cfg(not(all(target_os = "macos", feature = "screen-capture")))]
+    let shutdown = CancellationToken::new();
     let app = ws::router(state);
 
     #[cfg(feature = "tailscale")]
@@ -544,13 +551,11 @@ pub async fn start(cfg: ServerConfig) -> anyhow::Result<RunningServer> {
     #[cfg(feature = "tailscale")]
     let ts = listener.tailscale_server();
 
-    let shutdown = CancellationToken::new();
-
     // Hook ingress receives coding-agent notifications from shell integration.
     // Unix exports a UDS path; Windows exports a loopback URL + capability
     // token. Only future child PTYs inherit these process environment values.
     hook_ingress::clear_environment();
-    let hook_task = if device_state.relay.is_some() {
+    let hook_task = if !cfg.desktop_only && device_state.relay.is_some() {
         match hook_ingress::spawn(device_state.clone(), manager.clone(), shutdown.clone()) {
             Ok(ingress) => {
                 ingress.install_environment();

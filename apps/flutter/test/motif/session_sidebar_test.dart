@@ -519,6 +519,31 @@ class _SessionHookRpcBackend {
 }
 
 void main() {
+  testWidgets('Terminal and input use the safe width for sidebar layout', (
+    tester,
+  ) async {
+    tester.view.padding = tester.view.viewPadding = const FakeViewPadding(
+      left: 58,
+      right: 34,
+      bottom: 21,
+    );
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
+    await _pumpSession(
+      tester,
+      const Size(844, 390),
+      motif: _DirectoryLinkWorkspaceConnectionController(),
+    );
+    // 844 - 58 - 34 = 752, below the sidebar breakpoint.
+    expect(tester.widget<Scaffold>(find.byType(Scaffold)).drawer, isNotNull);
+    for (final key in ['terminal-pty-1', 'bottom-input-v1']) {
+      final rect = tester.getRect(find.byKey(ValueKey(key)));
+      expect(rect.left, 58);
+      expect(rect.right, 810);
+      expect(rect.bottom, lessThanOrEqualTo(369));
+    }
+  });
+
   test('recognizes Claude and Codex foreground commands', () {
     expect(codingAgentForCommand('claude --resume')?.name, 'claude');
     expect(codingAgentForCommand('/opt/bin/codex')?.name, 'codex');

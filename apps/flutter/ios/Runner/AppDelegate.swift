@@ -24,6 +24,10 @@ import UserNotifications
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
 
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MotifDesktop") {
+      DesktopVideo.register(registrar)
+    }
+
     // Native APNs bridge (no Firebase). The Dart ApnsPushService drives this:
     //   requestAuthorization → registerForRemoteNotifications → device token.
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MotifPush") {

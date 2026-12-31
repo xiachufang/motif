@@ -39,7 +39,7 @@ enum ServerConnectionPoolPhase {
   closed,
 }
 
-enum ConnectionOwnerKind { serverHome, codex, session, remotePort }
+enum ConnectionOwnerKind { serverHome, codex, desktop, session, remotePort }
 
 enum RpcRetryPolicy {
   /// Mutations use this by default. A transport failure can mean that motifd
@@ -263,17 +263,19 @@ abstract interface class ServerConnectionPool {
   Future<void> dispose({bool forgetLearnedRoute = false});
 }
 
-typedef ServerHttpClientFactory =
-    http.Client Function(ProxySettings proxy, Uint8List? certPin);
-typedef ServerWebSocketConnector =
-    WebSocketChannel Function({
-      required Uri uri,
-      required Map<String, String> headers,
-      required ProxySettings proxy,
-      required Uint8List? certPin,
-    });
-typedef ServerRouteResolver =
-    Future<TransportResolution> Function(MotifServer server);
+typedef ServerHttpClientFactory = http.Client Function(
+  ProxySettings proxy,
+  Uint8List? certPin,
+);
+typedef ServerWebSocketConnector = WebSocketChannel Function({
+  required Uri uri,
+  required Map<String, String> headers,
+  required ProxySettings proxy,
+  required Uint8List? certPin,
+});
+typedef ServerRouteResolver = Future<TransportResolution> Function(
+  MotifServer server,
+);
 typedef StopServerForwarder = Future<void> Function(String serverId);
 typedef ForgetServerRoute = void Function(String serverId);
 
@@ -364,16 +366,23 @@ final class DefaultServerConnectionPool implements ServerConnectionPool {
     return owner;
   }
 
-  Future<PingInfo> _ensureReady({required bool forceProbe}) {
+  Future<PingInfo> _ensureReady({required bool forceProbe}) =>
+      _singleFlight(() => _ensureReadyImpl(forceProbe: forceProbe));
+
+  Future<PingInfo> _singleFlight(Future<PingInfo> Function() start) {
     if (_closed) return Future.error(StateError('connection pool is closed'));
     final running = _readyInFlight;
     if (running != null) return running;
-    late final Future<PingInfo> operation;
-    operation = _ensureReadyImpl(forceProbe: forceProbe).whenComplete(() {
-      if (identical(_readyInFlight, operation)) _readyInFlight = null;
-    });
-    _readyInFlight = operation;
-    return operation;
+    // Closing an old route can synchronously notify a socket's recovery
+    // listener. Publish the flight before that listener can start another.
+    final flight = Completer<PingInfo>();
+    _readyInFlight = flight.future;
+    flight.complete(
+      Future.sync(start).whenComplete(() {
+        if (identical(_readyInFlight, flight.future)) _readyInFlight = null;
+      }),
+    );
+    return flight.future;
   }
 
   Future<PingInfo> _ensureReadyImpl({required bool forceProbe}) async {
@@ -527,24 +536,14 @@ final class DefaultServerConnectionPool implements ServerConnectionPool {
 
   @override
   Future<void> reconnect({Object? cause}) async {
-    if (_closed) throw StateError('connection pool is closed');
-    final running = _readyInFlight;
-    if (running != null) {
-      await running;
-      return;
-    }
-    final server = _serverProvider();
-    if (server == null) throw StateError('Unknown server: $serverId');
-    late final Future<PingInfo> recovery;
-    recovery =
-        _establish(
-          server,
-          recoveringFrom: cause ?? StateError('explicit reconnect'),
-        ).whenComplete(() {
-          if (identical(_readyInFlight, recovery)) _readyInFlight = null;
-        });
-    _readyInFlight = recovery;
-    await recovery;
+    await _singleFlight(() {
+      final server = _serverProvider();
+      if (server == null) throw StateError('Unknown server: $serverId');
+      return _establish(
+        server,
+        recoveringFrom: cause ?? StateError('explicit reconnect'),
+      );
+    });
   }
 
   Future<ServerHttpResponse> _send(ServerHttpRequest request) async {
@@ -565,9 +564,8 @@ final class DefaultServerConnectionPool implements ServerConnectionPool {
       }
       if (_mayHaveRequestBody(request)) {
         unawaited(
-          _recoverAfterFailure(
-            error,
-          ).then<void>((_) {}, onError: (Object _) {}),
+          _recoverAfterFailure(error)
+              .then<void>((_) {}, onError: (Object _) {}),
         );
         throw UncertainDeliveryException(error);
       }
@@ -575,21 +573,7 @@ final class DefaultServerConnectionPool implements ServerConnectionPool {
     }
   }
 
-  Future<void> _recoverAfterFailure(Object error) async {
-    final running = _readyInFlight;
-    if (running != null) {
-      await running;
-      return;
-    }
-    late final Future<PingInfo> recovery;
-    final server = _serverProvider();
-    if (server == null) throw StateError('Unknown server: $serverId');
-    recovery = _establish(server, recoveringFrom: error).whenComplete(() {
-      if (identical(_readyInFlight, recovery)) _readyInFlight = null;
-    });
-    _readyInFlight = recovery;
-    await recovery;
-  }
+  Future<void> _recoverAfterFailure(Object error) => reconnect(cause: error);
 
   static bool _mayHaveRequestBody(ServerHttpRequest request) {
     final method = request.method.toUpperCase();
@@ -697,6 +681,7 @@ final class DefaultServerConnectionPool implements ServerConnectionPool {
   ) async {
     while (true) {
       await _ensureReady(forceProbe: false);
+      owner._checkOpen();
       final generation = _current;
       if (generation == null) throw StateError('connection pool is not ready');
       final target = generation.target;
@@ -815,9 +800,8 @@ final class DefaultServerConnectionPool implements ServerConnectionPool {
     _healthTimer = null;
     if (!foreground || _owners.isEmpty || _current == null) return;
     unawaited(
-      _ensureReady(
-        forceProbe: true,
-      ).then<void>((_) => _scheduleHealthCheck(), onError: (Object _) {}),
+      _ensureReady(forceProbe: true)
+          .then<void>((_) => _scheduleHealthCheck(), onError: (Object _) {}),
     );
   }
 

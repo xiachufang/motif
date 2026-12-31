@@ -118,11 +118,12 @@ struct Args {
     #[arg(long, env = "MOTIFD_RPC_LOG")]
     rpc_log: Option<PathBuf>,
 
-    /// Allow attached, authenticated clients to enumerate displays/windows and
-    /// request one-shot screenshots. Disabled by default because screenshots
-    /// may expose content outside the current Motif session.
-    #[arg(long, env = "MOTIFD_ALLOW_SCREEN_CAPTURE", default_value_t = false)]
-    allow_screen_capture: bool,
+    /// Allow live macOS display sharing and remote input.
+    #[arg(long, env = "MOTIFD_ALLOW_REMOTE_DESKTOP", default_value_t = false)]
+    allow_remote_desktop: bool,
+    /// Serve only Remote Desktop, without Terminal, filesystem, or Codex routes.
+    #[arg(long, env = "MOTIFD_DESKTOP_ONLY", requires = "allow_remote_desktop")]
+    desktop_only: bool,
 
     /// Disable automatic Codex CLI installation when the Codex view is first
     /// opened and no executable can be found. Existing installations are
@@ -135,7 +136,23 @@ fn main() -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    let result = rt.block_on(run());
+    let args = Args::parse();
+    #[cfg(all(target_os = "macos", feature = "screen-capture"))]
+    let result = if args.allow_remote_desktop {
+        let service = rt.spawn(run(args));
+        unsafe extern "C" {
+            fn motif_desktop_pump();
+        }
+        while !service.is_finished() {
+            // AppKit requires the process main thread.
+            unsafe { motif_desktop_pump() };
+        }
+        rt.block_on(service)?
+    } else {
+        rt.block_on(run(args))
+    };
+    #[cfg(not(all(target_os = "macos", feature = "screen-capture")))]
+    let result = rt.block_on(run(args));
 
     // libtailscale's accept/log plumbing uses blocking tasks. During Ctrl-C
     // shutdown those tasks can stay parked inside Go/C FFI after motifd has
@@ -150,8 +167,7 @@ fn main() -> anyhow::Result<()> {
     result
 }
 
-async fn run() -> anyhow::Result<()> {
-    let args = Args::parse();
+async fn run(args: Args) -> anyhow::Result<()> {
     motif_server::init_tracing(&args.log, args.rpc_log.as_deref())?;
     motif_server::cleanup_orphaned_codex_app_servers();
 
@@ -331,7 +347,8 @@ async fn run() -> anyhow::Result<()> {
         rzv_direct,
         token,
         push_relay_url: args.push_relay_url,
-        allow_screen_capture: args.allow_screen_capture,
+        allow_remote_desktop: args.allow_remote_desktop,
+        desktop_only: args.desktop_only,
         auto_install_codex: !args.no_auto_install_codex,
     };
     motif_server::serve(cfg).await

@@ -25,6 +25,7 @@ use crate::wire::Codec;
 
 #[derive(Clone)]
 pub struct AppState {
+    pub desktop_only: bool,
     pub manager: Arc<SessionManager>,
     pub codex: Arc<CodexService>,
     pub auth: Arc<TokenStore>,
@@ -34,7 +35,7 @@ pub struct AppState {
     /// Push-notification state: device-token store + optional relay client.
     /// Carried so `device.register`/`device.unregister` RPCs can reach it.
     pub devices: crate::relay::DeviceState,
-    /// Opt-in one-shot screen capture policy + platform backend.
+    /// Remote Desktop access policy and display discovery.
     pub capture: Arc<crate::capture::CaptureService>,
     /// LAN-direct advertisement, set only when a rendezvous server also opened a
     /// plaintext, non-loopback, tokenless `--listen` (see `main.rs`). `/ping`
@@ -52,9 +53,20 @@ pub struct RzvDirectInfo {
 }
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    let router = Router::new();
+    #[cfg(all(target_os = "macos", feature = "screen-capture"))]
+    let router = router
+        .route("/desktop", get(crate::desktop::upgrade))
+        .route("/desktop/control", get(crate::desktop::control));
+    let router = router.route("/ping", get(ping));
+    if state.desktop_only {
+        return router
+            .route("/rpc/{method}", axum::routing::post(http_rpc::rpc_dispatch))
+            .with_state(state)
+            .layer(cors_layer());
+    }
+    router
         .route("/", get(crate::embed::serve_index))
-        .route("/ping", get(ping))
         .route("/assets/{*p}", get(crate::embed::serve_assets))
         .route(
             "/rpc/{method}",
@@ -96,10 +108,28 @@ async fn ping(
         service: motif_proto::ping::PING_SERVICE.to_string(),
         version: crate::VERSION.to_string(),
         capabilities: {
-            let mut capabilities = vec![WS_PROBE_CAPABILITY.to_string()];
-            capabilities.push(CODEX_CAPABILITY.to_string());
-            if state.capture.is_advertised() {
-                capabilities.push(SCREEN_CAPTURE_CAPABILITY.to_string());
+            let mut capabilities = vec!["session_features_v1".to_string()];
+            if !state.desktop_only {
+                capabilities.push(WS_PROBE_CAPABILITY.to_string());
+                capabilities.push("terminal_v1".to_string());
+            }
+            if !state.desktop_only && state.codex.available() {
+                capabilities.push(CODEX_CAPABILITY.to_string());
+            }
+            if state.capture.desktop {
+                capabilities.push("desktop_hevc_v1".to_string());
+                #[cfg(all(target_os = "macos", feature = "screen-capture"))]
+                {
+                    capabilities.push("desktop_session_v1".to_string());
+                    capabilities.push("desktop_encoder_v1".to_string());
+                    capabilities.push("desktop_quality_v1".to_string());
+                }
+                #[cfg(all(target_os = "macos", feature = "screen-capture"))]
+                if crate::desktop::virtual_supported() {
+                    capabilities.push("desktop_virtual_v1".to_string());
+                    capabilities.push("desktop_mirror_v1".to_string());
+                    capabilities.push("desktop_narrow_1x_v1".to_string());
+                }
             }
             capabilities
         },
@@ -112,7 +142,6 @@ async fn ping(
 /// WebSocket liveness probe. Browser clients cannot emit RFC 6455 Ping control
 /// frames, so `/events` and `/pty/<id>` echo this small text-frame probe.
 pub const WS_PROBE_CAPABILITY: &str = "ws_probe_v1";
-pub const SCREEN_CAPTURE_CAPABILITY: &str = "screen_capture_v1";
 pub const CODEX_CAPABILITY: &str = "codex_v1";
 const WS_PROBE_REQUEST: &str = "motif.probe.v1";
 const WS_PROBE_ACK: &str = "motif.probe_ack.v1";

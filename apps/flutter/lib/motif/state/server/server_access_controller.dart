@@ -586,10 +586,8 @@ final class ServerAccessController {
     }
 
     if (event is _RetryDue) {
-      if (state case ServerRuntimeRecovering(
-        :final generation,
-        :final attempt,
-      ) when generation == event.generation && attempt == event.attempt) {
+      if (state case ServerRuntimeRecovering(:final generation, :final attempt)
+          when generation == event.generation && attempt == event.attempt) {
         return _beginResolve(
           state,
           force: true,
@@ -751,7 +749,11 @@ final class ServerAccessController {
           promoteRendezvous: false,
         );
       case _LoadCatalog(:final generation):
-        final loaded = await sessions.fetch();
+        // Non-terminal servers need no terminal workspace or session catalog.
+        final ping = transport.lastPing;
+        final loaded = ping == null || ping.supportsTerminal
+            ? await sessions.fetch()
+            : const <SessionInfo>[];
         if (!context.isCurrent) return null;
         return _CatalogLoaded(
           generation: generation,

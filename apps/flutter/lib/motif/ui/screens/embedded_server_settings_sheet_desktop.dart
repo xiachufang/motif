@@ -23,6 +23,8 @@ import '../widgets/motif_form.dart';
 import '../widgets/observation_select.dart';
 import '../widgets/top_toast.dart';
 
+import 'server_permissions.dart';
+
 part 'embedded_server_settings_sheet_desktop.g.dart';
 
 /// Which control plane the embedded node joins. Derived from `tsControlUrl`
@@ -169,7 +171,10 @@ class _EmbeddedServerSettingsDialogState
       return;
     }
 
-    final restart = _serverIsActive(svc);
+    // Autostart is consumed at app launch. Leave live sessions alone.
+    final restart =
+        _serverIsActive(svc) &&
+        !_configsEqual(svc.config.copyWith(autostart: next.autostart), next);
     if (restart) {
       final confirmed = await showDialog<bool>(
         context: context,
@@ -250,6 +255,15 @@ class _EmbeddedServerSettingsDialogState
                   child: _buildContent(context),
                 ),
               ),
+              if (_saveError != null)
+                Padding(
+                  padding: const EdgeInsets.all(MotifSpacing.md),
+                  child: _InlineNotice(
+                    icon: Icons.error_outline,
+                    text: _saveError!,
+                    color: c.danger,
+                  ),
+                ),
               Divider(height: 1, color: c.border),
               Padding(
                 padding: const EdgeInsets.all(MotifSpacing.md),
@@ -294,34 +308,23 @@ class _EmbeddedServerSettingsDialogState
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _listenSection(cfg, c),
-        const SizedBox(height: MotifSpacing.lg),
-        _relaySettingsSection(cfg, c),
-        const SizedBox(height: MotifSpacing.lg),
-        _notificationsSection(cfg, status, c),
-        if (defaultTargetPlatform != TargetPlatform.windows) ...[
-          const SizedBox(height: MotifSpacing.lg),
-          _tailscaleSection(cfg, status, c),
-        ],
-        const SizedBox(height: MotifSpacing.lg),
         MotifSection(
-          title: 'App',
+          title: 'Startup and access',
           children: [
-            MotifSectionRow(
-              leading: Icon(Icons.screenshot_monitor_outlined, color: c.accent),
-              title: 'Allow remote screenshots',
-              subtitle: cfg.allowScreenCapture
-                  ? 'Attached clients may capture this desktop or a window'
-                  : 'Remote screen capture is disabled',
-              onTap: () => _updateDraft(
-                cfg.copyWith(allowScreenCapture: !cfg.allowScreenCapture),
+            if (defaultTargetPlatform == TargetPlatform.macOS)
+              MotifSectionRow(
+                leading: Icon(Icons.desktop_mac, color: c.accent),
+                title: 'Allow live desktop control',
+                subtitle: 'Paired clients can view and control this Mac. Requires Screen Recording and Accessibility.',
+                onTap: () => _updateDraft(
+                  cfg.copyWith(allowRemoteDesktop: !cfg.allowRemoteDesktop),
+                ),
+                trailing: Switch(
+                  value: cfg.allowRemoteDesktop,
+                  onChanged: (value) =>
+                      _updateDraft(cfg.copyWith(allowRemoteDesktop: value)),
+                ),
               ),
-              trailing: Switch(
-                value: cfg.allowScreenCapture,
-                onChanged: (value) =>
-                    _updateDraft(cfg.copyWith(allowScreenCapture: value)),
-              ),
-            ),
             MotifSectionRow(
               leading: Icon(Icons.rocket_launch_outlined, color: c.accent),
               title: 'Start server on launch',
@@ -337,14 +340,16 @@ class _EmbeddedServerSettingsDialogState
             ),
           ],
         ),
-        if (_saveError != null) ...[
+        const SizedBox(height: MotifSpacing.lg),
+        _listenSection(cfg, c),
+        const SizedBox(height: MotifSpacing.lg),
+        _relaySettingsSection(cfg, c),
+        const SizedBox(height: MotifSpacing.lg),
+        if (defaultTargetPlatform != TargetPlatform.windows) ...[
+          _tailscaleSection(cfg, status, c),
           const SizedBox(height: MotifSpacing.lg),
-          _InlineNotice(
-            icon: Icons.error_outline,
-            text: _saveError!,
-            color: c.danger,
-          ),
         ],
+        _notificationsSection(cfg, status, c),
       ],
     );
   }
@@ -353,14 +358,14 @@ class _EmbeddedServerSettingsDialogState
 
   Widget _listenSection(EmbeddedServerConfig cfg, MotifColors c) {
     return MotifSection(
-      title: 'Listen',
+      title: 'Network',
       children: [
         Padding(
           padding: const EdgeInsets.all(MotifSpacing.md),
           child: _ModeSummary(
             icon: Icons.lan_outlined,
             title: 'Local network',
-            subtitle: 'Reachable on the LAN at 0.0.0.0; encrypted, pair via QR',
+            subtitle: 'Encrypted connections on all network interfaces.',
             tone: c.success,
           ),
         ),
@@ -685,7 +690,7 @@ class _EmbeddedServerSettingsDialogState
     MotifColors c,
   ) {
     return MotifSection(
-      title: 'Notifications',
+      title: 'Push delivery',
       children: [
         _field(
           _pushRelayUrl,
@@ -1032,8 +1037,7 @@ class _PushTokensView extends _$_PushTokensView {
             onPressed: () => _refresh(viewModel),
             icon: const Icon(Icons.refresh, size: 18),
           ),
-          footer:
-              'Use Test to send an encrypted push through the configured relay.',
+          footer: 'Use Test to send an encrypted push through the configured relay.',
           dividerIndent: 60,
           children: [
             for (final token in tokens)
@@ -1393,7 +1397,7 @@ bool _configsEqual(EmbeddedServerConfig a, EmbeddedServerConfig b) {
       a.rzvJwt == b.rzvJwt &&
       a.pushRelayUrl == b.pushRelayUrl &&
       a.autostart == b.autostart &&
-      a.allowScreenCapture == b.allowScreenCapture;
+      a.allowRemoteDesktop == b.allowRemoteDesktop;
 }
 
 String? _relayErrorText(
@@ -1434,7 +1438,8 @@ String? _relayPairingUri(EmbeddedServerStatus status) {
 /// draft until the user explicitly saves them.
 @ObservationWidget()
 class EmbeddedServerPage extends _$EmbeddedServerPage {
-  const EmbeddedServerPage({super.key});
+  const EmbeddedServerPage({super.key, this.active = true});
+  final bool active;
 
   @PlainState(name: 'scrollController')
   ScrollController createScrollController() => ScrollController();
@@ -1529,13 +1534,6 @@ class EmbeddedServerPage extends _$EmbeddedServerPage {
                             status: status,
                             lifecycle: lifecycle,
                           ),
-                          if (running && config.rzvEnabled) ...[
-                            const SizedBox(height: MotifSpacing.lg),
-                            _RelayPairingSection(
-                              config: config,
-                              status: status,
-                            ),
-                          ],
                           const SizedBox(height: MotifSpacing.lg),
                           _ServerPageActions(
                             lifecycle: lifecycle,
@@ -1545,6 +1543,21 @@ class EmbeddedServerPage extends _$EmbeddedServerPage {
                               showEmbeddedServerSettingsDialog(context),
                             ),
                           ),
+                          if (running && config.rzvEnabled) ...[
+                            const SizedBox(height: MotifSpacing.lg),
+                            _RelayPairingSection(
+                              config: config,
+                              status: status,
+                            ),
+                          ],
+                          if (defaultTargetPlatform ==
+                              TargetPlatform.macOS) ...[
+                            const SizedBox(height: MotifSpacing.lg),
+                            ServerPermissions(
+                              key: const ValueKey('server-permissions'),
+                              active: active,
+                            ),
+                          ],
                           const SizedBox(height: MotifSpacing.xl),
                         ],
                       ),
@@ -1614,8 +1627,8 @@ class _ServerOverview extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          _subtitle(running),
-                          maxLines: 1,
+                          _subtitle(),
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: MotifType.subhead.copyWith(
                             color: c.textSecondary,
@@ -1647,17 +1660,12 @@ class _ServerOverview extends StatelessWidget {
     );
   }
 
-  String _subtitle(bool running) {
-    if (!running) {
-      return 'Configured for 0.0.0.0:${config.port}';
+  String _subtitle() {
+    final startup = config.autostart ? 'Starts with Motif' : 'Manual start';
+    if (defaultTargetPlatform != TargetPlatform.macOS) {
+      return '$startup · Port ${config.port}';
     }
-    final endpointCount = status.boundAddrs.length;
-    final endpoints = switch (endpointCount) {
-      0 => 'No active connections',
-      1 => '1 active connection',
-      _ => '$endpointCount active connections',
-    };
-    return '$endpoints · ${status.sessionCount} Terminal${status.sessionCount == 1 ? '' : 's'}';
+    return '$startup · Remote Desktop ${config.allowRemoteDesktop ? "on" : "off"}';
   }
 
   Widget _statusChips() {

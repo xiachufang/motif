@@ -8,7 +8,7 @@ description = "Motif — embedded Tailscale (libtailscale) wrapper for clients a
 
 [features]
 # `bundled`: link `libtailscale` (built from Go via the libtailscale-sys
-# crate's build.rs). Requires Go 1.20+ on the build machine.  When this
+# crate's build.rs). Requires Go 1.27.4+ on the build machine.  When this
 # feature is OFF, all runtime calls return `TsError::Unimplemented` — the
 # crate compiles on machines without Go and downstream code doesn't have
 # to conditionally type-erase.
@@ -28,4 +28,4 @@ base64       = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc         = { workspace = true }
-libtailscale = { version = "0.2", optional = true }
+libtailscale = { version = "=0.2.2", optional = true }

@@ -48,7 +48,7 @@ extension DesktopEmbeddedServerConfigJson on EmbeddedServerConfig {
     'rzv': {'mode': rzvMode.name, 'relay': rzvRelay},
     'push_relay_url': pushRelayUrl,
     'autostart': autostart,
-    'allow_screen_capture': allowScreenCapture,
+    'allow_remote_desktop': allowRemoteDesktop,
   };
 
   /// Full in-memory configuration passed directly to the embedded Rust server.
@@ -64,7 +64,7 @@ extension DesktopEmbeddedServerConfigJson on EmbeddedServerConfig {
     'rzv': {'enabled': rzvEnabled, 'relay': effectiveRzvRelay, 'jwt': rzvJwt},
     'push_relay_url': pushRelayUrl,
     'autostart': autostart,
-    'allow_screen_capture': allowScreenCapture,
+    'allow_remote_desktop': allowRemoteDesktop,
   };
 }
 
@@ -90,10 +90,10 @@ EmbeddedServerConfig embeddedServerConfigFromJson(Map<String, Object?> json) {
     rzvJwt: _jsonString(rendezvous['jwt'], defaults.rzvJwt),
     pushRelayUrl: _jsonString(json['push_relay_url'], defaults.pushRelayUrl),
     autostart: _jsonBool(json['autostart'], defaults.autostart),
-    allowScreenCapture: _jsonBool(
-      json['allow_screen_capture'],
-      defaults.allowScreenCapture,
-    ),
+    allowRemoteDesktop:
+        _jsonBool(json['allow_remote_desktop'], false) &&
+        (!json.containsKey('allow_screen_capture') ||
+            json['allow_screen_capture'] == true),
   );
 }
 

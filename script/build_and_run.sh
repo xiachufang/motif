@@ -9,7 +9,7 @@ esac
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR/apps/flutter"
-export GOTOOLCHAIN="${GOTOOLCHAIN:-go1.25.5}"
+export GOTOOLCHAIN="${GOTOOLCHAIN:-go1.27.5}"
 BUILD_MODE="debug"
 BUILD_CONFIGURATION="Debug"
 if [[ "$MODE" == --profile ]]; then

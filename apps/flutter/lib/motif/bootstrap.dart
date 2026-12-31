@@ -103,4 +103,4 @@ Future<void> runMotif({
       Future<void>.value();
 }
 
-Widget _emptyServerPage() => const SizedBox.shrink();
+Widget _emptyServerPage(bool active) => const SizedBox.shrink();

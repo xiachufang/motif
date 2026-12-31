@@ -57,6 +57,12 @@ impl TestServer {
     }
 
     pub async fn start_with_capture(capture: Arc<motif_server::capture::CaptureService>) -> Self {
+        Self::start_mode(capture, false).await
+    }
+    pub async fn start_mode(
+        capture: Arc<motif_server::capture::CaptureService>,
+        desktop_only: bool,
+    ) -> Self {
         let token = format!("test-{}", ulid::Ulid::new());
         let manager = motif_server::session::manager::SessionManager::new();
         let conns = motif_server::conn_registry::ConnRegistry::new();
@@ -65,6 +71,7 @@ impl TestServer {
             Arc::clone(&conns),
         );
         let state = motif_server::ws::AppState {
+            desktop_only,
             manager: Arc::clone(&manager),
             codex,
             auth: Arc::new(motif_server::auth::TokenStore::required(token.clone())),
@@ -421,21 +428,6 @@ impl TestClient {
         let headers = with_session(&self.token, &self.session_id);
         let (status, _, body) = http_request(self.addr, "POST", &path, &headers, body).await?;
         Ok((status, body))
-    }
-
-    /// Call the binary `capture.take` method and retain response headers.
-    pub async fn capture_raw<P: Serialize>(
-        &self,
-        params: P,
-    ) -> Result<(http::StatusCode, http::HeaderMap, Vec<u8>)> {
-        http_request(
-            self.addr,
-            "POST",
-            "/rpc/capture.take",
-            &with_session(&self.token, &self.session_id),
-            to_body(&params),
-        )
-        .await
     }
 
     /// Wait up to EVENT_TIMEOUT for an event matching `pred`. Skipped events

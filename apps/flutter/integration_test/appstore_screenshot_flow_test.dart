@@ -179,16 +179,10 @@ void main() {
 
     await _captureLightDark(tester, app, '01-workspaces');
 
-    final primarySessionFinder = find.text(primarySession);
-    for (
-      var attempt = 0;
-      attempt < 8 && primarySessionFinder.hitTestable().evaluate().isEmpty;
-      attempt++
-    ) {
-      await tester.drag(find.byType(Scrollable).last, const Offset(0, -420));
-      await tester.pumpAndSettle();
-    }
-    await tester.tap(primarySessionFinder.hitTestable().first);
+    // The list has one fixed Terminal entry. Open the specific demo fixture.
+    expect(find.text('Terminal'), findsOneWidget);
+    app.requestOpenSession(serverId: serverId, session: primarySession);
+    await tester.pump();
     await tester.pumpAndSettle();
     final workspace = app.workspaceForSession(serverId, primarySession);
     await _pumpUntil(

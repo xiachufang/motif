@@ -1,0 +1,9 @@
+[package]
+name = "libtailscale-sys"
+version = "0.2.2"
+edition = "2021"
+links = "tailscale"
+publish = false
+
+[build-dependencies]
+cc = "1"

@@ -30,14 +30,14 @@
 - `motif-net` 把 tsnet 收敛进统一的 `Listener` / `dial` 接口（feature 透传：`tailscale` = 引入 motif-tailscale 的 stub；`tailscale-bundled` = bundled）
 - `motif-client` / `motif-tui`：feature `tailscale` 引入 stub、`tailscale-bundled` 引入真实 tsnet；`--via tailscale://hostname[:port]` 走嵌入式 tsnet dial；`motif-tui list-servers --prefix motifd-` 列出 tailnet 上 motifd 节点（要求 `tailscale-bundled`）
 - `motif-server`（motifd 二进制）：通过 `--tailscale` / `--tailscale-hostname` / `--tailscale-port` / `--tailscale-authkey` / `--tailscale-control-url` / `--tailscale-ephemeral` / `--tailscale-state-dir` 启用嵌入式 tsnet listener；可与 `--listen` 共存或单独使用
-- `bundled` 需要 build 时有 Go 1.20+；`prebuilt`（从 release 下载预编译产物）是 v2 计划，暂未实现（见 `crates/motif-tailscale/Cargo.toml`）
+- `bundled` 需要 build 时有 Go 1.27.4+；`prebuilt`（从 release 下载预编译产物）是 v2 计划，暂未实现（见 `crates/motif-tailscale/Cargo.toml`）
 - 不带 tailscale feature 时整个 crate 可以编译，二进制完全去掉 libtailscale 依赖
 
 ### 明确 Non-goals
 
 - ❌ 协议核心（rpc / session / pty / git / fs / events）不感知 Tailscale。motifd 的核心仍然只是 axum + WS/HTTP，监听层抽象在 `motif-net::Listener` 后面——开启 `--tailscale` 只是多绑一个 tsnet listener，不改协议。
 - ❌ Tailscale 替换 motif 自己的 Bearer token。两套机制并存，Tailscale 给 connectivity，Bearer 给应用层鉴权（见 `crates/motif-server/src/auth.rs`）；不做"以 Tailscale 身份替代 token"。
-- ❌ 不维护自己的 fork。直接 vendor libtailscale 上游 release tag，跟随升级。
+- ❌ 不维护自己的 fork。用 Go 模块锁定上游 libtailscale 和 tailscale.com 的版本。
 - ❌ Tailscale Funnel（公网暴露）/ Serve（HTTPS 反代）等高级功能不集成；只用最核心的 tsnet 节点能力。
 
 ---
@@ -91,7 +91,7 @@ crates/motif-tailscale/
    └─ stub.rs                  # feature 关闭时的占位：所有方法返回 TsError::Unimplemented
 ```
 
-libtailscale 的 C 构建过程由上游 `libtailscale` / `libtailscale-sys` crate 自己的 build.rs 完成；本 crate 不维护 `vendor/` 或 `build.rs`。
+Rust 沿用上游 `libtailscale` 封装。工作区通过 `[patch.crates-io]` 使用本地 `crates/libtailscale-sys`，与 Flutter 共享 Go 依赖。
 
 ### 4.2 Features
 
@@ -99,7 +99,7 @@ libtailscale 的 C 构建过程由上游 `libtailscale` / `libtailscale-sys` cra
 # crates/motif-tailscale/Cargo.toml
 [features]
 default  = []
-bundled  = ["dep:libtailscale", ...]   # 链接真实 libtailscale（要求构建机有 Go 1.20+）
+bundled  = ["dep:libtailscale", ...]   # 链接真实 libtailscale（要求构建机有 Go 1.27.4+）
 prebuilt = []                          # v2 计划，暂未实现
 ```
 
@@ -126,7 +126,7 @@ tailscale-bundled  = ["tailscale", "motif-net/tailscale-bundled"]
 | 命令 | 行为 |
 |---|---|
 | `cargo build -p motif-tui` | 默认不带 Tailscale，纯 Rust，无 Go 依赖；`list-servers` / `--via tailscale://` 运行时报错 |
-| `cargo build -p motif-tui --features tailscale-bundled` | 真实嵌入 tsnet —— 需要本机 Go 1.20+ |
+| `cargo build -p motif-tui --features tailscale-bundled` | 真实嵌入 tsnet —— 需要本机 Go 1.27.4+ |
 | `cargo build -p motif-tui --features tailscale` | 编进 stub，类型一致但运行时返回 `TsError::Unimplemented`（CI / 不需要 tsnet 的发行版本用） |
 | `cargo build -p motif-server` | 已经包含真实 tsnet（motif-net 这条依赖上写死了 `tailscale-bundled`）；`--tailscale` 即开即用 |
 
@@ -167,11 +167,15 @@ pub struct TsOptions {
 
 ### 5.1 Bundled（启用 `tailscale-bundled` feature）
 
-链路完全交给上游 `libtailscale = "0.2"` / `libtailscale-sys` crate 的 build.rs 处理：
+Rust 的 `crates/libtailscale-sys/build.rs` 构建静态库，Flutter 的 `apps/flutter/scripts/build_tailscale.sh` 构建动态库。两者都从 `crates/libtailscale-sys/go.mod` 和 `go.sum` 解析依赖。构建需要 Go 1.27.4+ 和目标平台的 C 编译器，CI 使用 Go 1.27.5。
 
-- 上游 build.rs 调本机 `go` 把 tsnet 编成 c-archive，需要 Go 1.20+
-- 链接库 / 平台框架（macOS `CoreFoundation` + `Security`；Linux `pthread` + `dl`）由上游 build.rs 通过 `cargo:rustc-link-*` 自动输出
-- 本 crate 不维护自己的 `vendor/` 或 `build.rs`
+升级时在 `crates/libtailscale-sys` 下执行以下命令，用目标提交和版本替换占位符。若上游修改了 C 接口，同步核对 `src/lib.rs` 和 Flutter 的 `tailscale_ffi.dart`。
+
+```sh
+go get -tool "github.com/tailscale/libtailscale@<commit>"
+go get "tailscale.com@<version>"
+go mod tidy
+```
 
 ### 5.2 Prebuilt
 

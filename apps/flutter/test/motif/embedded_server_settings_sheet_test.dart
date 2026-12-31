@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -131,7 +132,7 @@ void main() {
     expect(find.byKey(const ValueKey('relay-mode-free')), findsOneWidget);
     expect(find.text('Free'), findsOneWidget);
     expect(find.text(kDefaultRzvRelayAddress), findsOneWidget);
-    expect(find.text('NOTIFICATIONS'), findsOneWidget);
+    expect(find.text('PUSH DELIVERY'), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);
     expect(find.text('Save'), findsOneWidget);
     expect(find.text('Local Server'), findsNothing);
@@ -176,6 +177,51 @@ void main() {
     expect(service.stopCount, 0);
     expect(service.startCount, 0);
   });
+
+  testWidgets('changing only startup keeps active sessions running', (
+    tester,
+  ) async {
+    final service = _FakeEmbeddedServerService(
+      config: const EmbeddedServerConfig(autostart: true),
+      status: const EmbeddedServerStatus(running: true, sessionCount: 2),
+    );
+    await _pumpSettings(tester, service);
+    await tester.tap(find.text('Start server on launch'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(service.config.autostart, isFalse);
+    expect(service.stopCount, 0);
+    expect(service.startCount, 0);
+    expect(service.status.running, isTrue);
+  });
+
+  testWidgets(
+    'macOS groups remote control with startup and preserves explicit opt-in',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      try {
+        final service = _FakeEmbeddedServerService(
+          config: const EmbeddedServerConfig(),
+          status: const EmbeddedServerStatus(running: true),
+        );
+        await _pumpSettings(tester, service);
+        expect(find.text('STARTUP AND ACCESS'), findsOneWidget);
+        await tester.tap(find.text('Allow live desktop control'));
+        await tester.pumpAndSettle();
+        expect(service.config.allowRemoteDesktop, isFalse);
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+        expect(find.text('Save and restart Server?'), findsOneWidget);
+        await tester.tap(find.text('Save and restart'));
+        await tester.pumpAndSettle();
+        expect(service.config.allowRemoteDesktop, isTrue);
+        expect(service.startCount, 1);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
 
   testWidgets('Save confirms and restarts a running Server', (tester) async {
     final service = _FakeEmbeddedServerService(

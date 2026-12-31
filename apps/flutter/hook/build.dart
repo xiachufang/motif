@@ -72,6 +72,7 @@ void _addMotifEmbedSourceDependencies(
     'motif-proto',
     'motif-net',
     'motif-tailscale',
+    'libtailscale-sys',
     'motif-rendezvous',
   ];
   for (final crateName in crateNames) {
@@ -172,8 +173,28 @@ Future<void> _addOrBuildBundledTailscaleDynamic(
   String? buildTarget,
   Map<String, String>? environment,
 }) async {
-  var lib = _findRelativeFile(input, relativeCandidates);
-  if (lib == null && buildTarget != null) {
+  final buildInputs = [
+    for (final path in [
+      'scripts/build_tailscale.sh',
+      '../../crates/libtailscale-sys/go.mod',
+      '../../crates/libtailscale-sys/go.sum',
+    ])
+      File.fromUri(input.packageRoot.resolve(path)),
+  ];
+  output.dependencies.addAll(buildInputs.map((file) => file.uri));
+
+  final cached = _findRelativeFile(input, relativeCandidates);
+  // Rebuild managed outputs after a dependency upgrade, including on builders
+  // that already have a dylib. Keep explicitly vendored libraries usable.
+  final managed = input.packageRoot.resolve('build/native/').toFilePath();
+  final stale =
+      cached != null &&
+      cached.path.startsWith(managed) &&
+      buildInputs.any(
+        (file) => file.lastModifiedSync().isAfter(cached.lastModifiedSync()),
+      );
+  var lib = cached;
+  if (buildTarget != null && (cached == null || stale)) {
     await _runTailscaleBuild(input, buildTarget, environment: environment);
     lib = _findRelativeFile(input, relativeCandidates);
   }

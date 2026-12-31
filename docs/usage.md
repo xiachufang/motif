@@ -81,12 +81,10 @@ GitHub Release 和 SSH 自动安装使用的 Linux x86_64 独立包是静态 mus
 生成同类产物时，安装 `musl-tools` 后运行 `make release-motifd-linux`；普通的
 `cargo build` 仍会沿用本机默认的 GNU/glibc target。
 
-如需让 client 查看这台机器的显示器或单个窗口，独立 `motifd` 需要以
-`--features screen-capture` 编译，并在有图形桌面会话的原生主机上启动时显式加
-`--allow-screen-capture`（或设置 `MOTIFD_ALLOW_SCREEN_CAPTURE=true`）。Flutter
-桌面版内嵌的 `motif-embed` 默认包含截图后端，但仍需打开 **Allow remote
-screenshots**。此能力默认关闭；Docker 镜像不包含截图后端，因为容器通常无法
-访问宿主机图形会话。
+如需在 Mac 上启用远程桌面，独立 `motifd` 需要以 `--features screen-capture`
+编译，启动时加 `--allow-remote-desktop` 或设置 `MOTIFD_ALLOW_REMOTE_DESKTOP=true`。
+此功能默认关闭。如果只需要远程桌面，可同时加上 `--desktop-only`，此时只开放
+服务探测、显示器枚举、桌面控制和视频连接。详见[远程桌面](remote-desktop.md)。
 
 ### 2.3 准入与加密（无需手动 token）
 
@@ -224,11 +222,12 @@ Web 和移动端不能运行 embedded server；它们只能作为 client。Flutt
 
 1. 打开 Motif 桌面 App。
 2. 切到顶部的 **Server** 页，或从系统托盘打开 **Open Server**。
-3. 在 **Server** 区域点 **Start**。
-4. **Start server on launch** 默认开启，App 启动后会自动 serve；如不需要可手动关闭。
-5. 如需让已连接的 client 截图，打开 **Allow remote screenshots**；运行中的
-   embedded server 会提示重启后生效。macOS 首次使用时还需在系统设置中允许
-   Motif 进行屏幕录制。
+3. Mac 首次打开 **Server** 时，会依次请求尚未授予的屏幕录制、Finder 自动化、
+   主目录和辅助功能权限。可以按需跳过，之后在 **Server → Mac permissions** 查看和补授。
+4. 如果服务已停止，点 **Start Server**。**Settings → Startup and access** 中的
+   **Start server on launch** 默认开启。单独修改这项设置不会重启正在运行的服务。
+5. 远程桌面需要屏幕录制和辅助功能权限。还需在 **Settings → Startup and access**
+   中显式打开 **Allow live desktop control** 并保存。若提示重启，请先保存当前会话的工作。
 
 关闭桌面窗口不会自动停止 server；桌面 App 会留在托盘。选择 Quit Motif 时会尽量
 先停止 embedded server。

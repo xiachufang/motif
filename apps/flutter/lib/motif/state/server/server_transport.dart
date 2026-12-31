@@ -116,6 +116,7 @@ final class PoolServerTransport implements ServerTransport {
 }
 
 const _safeServerReadMethods = <String>{
+  'capture.targets',
   'session.list',
   'fs.list',
   'fs.read',

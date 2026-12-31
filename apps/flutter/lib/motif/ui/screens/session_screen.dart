@@ -53,7 +53,6 @@ import 'file_tree_panel.dart';
 import 'git_diff_panel.dart';
 import 'preview_pane.dart';
 import 'remote_port_mapping_sheet.dart';
-import 'screen_capture_flow.dart';
 
 part 'session/session_helpers.dart';
 part 'session/session_input_actions.dart';
@@ -732,15 +731,16 @@ class _SessionScreenState extends State<_SessionPane>
         overlayFromWorkspace ?? (_attachingSession ? 'Connecting...' : null);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final usesSidebar = constraints.maxWidth >= _sidebarBreakpoint;
+        final contentWidth = constraints.maxWidth - media.padding.horizontal;
+        final usesSidebar = contentWidth >= _sidebarBreakpoint;
         _usesSidebarLayout = usesSidebar;
         final showBottomBar = !usesSidebar || sidebarState.showBottomBar;
         final showSidebar = usesSidebar && sidebarState.hasVisiblePanel;
         final sidebarMaxWidth = math.max(
           _sidebarMinWidth,
           math.min(
-            constraints.maxWidth * _sidebarMaxWidthFraction,
-            constraints.maxWidth - _mainMinWidth,
+            contentWidth * _sidebarMaxWidthFraction,
+            contentWidth - _mainMinWidth,
           ),
         );
         final sidebarWidth = sidebarState.width
@@ -926,18 +926,6 @@ class _SessionScreenState extends State<_SessionPane>
                         ? () => _showRemotePortMappings(_remotePortController)
                         : null,
                   ),
-                ),
-                ObservationSelect(
-                  selector: () => _workspaceState.connection.isAttached,
-                  builder: (context, attached, _) =>
-                      attached && _workspaceApi.canCaptureScreen
-                      ? IconButton(
-                          key: const ValueKey('screen-capture-button'),
-                          icon: const Icon(Icons.screenshot_monitor_outlined),
-                          tooltip: 'Capture server screen',
-                          onPressed: _showScreenCapture,
-                        )
-                      : const SizedBox.shrink(),
                 ),
                 IconButton(
                   icon: const Icon(Icons.settings_outlined),

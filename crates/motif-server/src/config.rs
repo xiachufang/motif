@@ -39,9 +39,10 @@ pub struct ServerConfig {
     /// delivery. `None` disables push entirely. motifd never holds the APNs
     /// signing key — only this relay URL.
     pub push_relay_url: Option<String>,
-    /// Explicit opt-in for authenticated clients to enumerate displays/windows
-    /// and request one-shot PNG screenshots from this graphical login session.
-    pub allow_screen_capture: bool,
+    /// Explicit opt-in for live display and remote keyboard/pointer control.
+    pub allow_remote_desktop: bool,
+    /// Expose only desktop discovery, control and video.
+    pub desktop_only: bool,
     /// Install the Codex CLI with OpenAI's official standalone installer when
     /// the executable cannot be found. Enabled by default in the Flutter
     /// embedded server and standalone motifd; the CLI can opt out with
@@ -60,7 +61,6 @@ impl std::fmt::Debug for ServerConfig {
             .field("rzv_direct", &self.rzv_direct)
             .field("token", &self.token.as_ref().map(|_| "<redacted>"))
             .field("push_relay_url", &self.push_relay_url)
-            .field("allow_screen_capture", &self.allow_screen_capture)
             .field("auto_install_codex", &self.auto_install_codex)
             .finish()
     }
@@ -72,6 +72,14 @@ impl ServerConfig {
     /// (`listen_tls` / rzv). There is no token-less non-loopback escape hatch —
     /// any network `listen` is set up by `main.rs` with both TLS and a bearer.
     pub fn validate(&self) -> anyhow::Result<()> {
+        if self.desktop_only
+            && (!self.allow_remote_desktop
+                || !cfg!(all(target_os = "macos", feature = "screen-capture")))
+        {
+            anyhow::bail!(
+                "desktop-only mode requires macOS, screen-capture and --allow-remote-desktop"
+            );
+        }
         if self.listen.is_none() && self.tailscale.is_none() && self.rendezvous.is_none() {
             anyhow::bail!(
                 "must specify at least one of --listen / --tailscale-hostname / --rzv-relay"

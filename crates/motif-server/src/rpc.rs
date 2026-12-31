@@ -188,19 +188,13 @@ pub fn dispatch_concurrent(
             },
         ),
 
-        // capture.* — target enumeration is JSON RPC. `capture.take` is
-        // intercepted by the HTTP transport because its success body is PNG.
-        "capture.targets" => attached(
-            manager,
-            conn,
-            id,
-            req.params,
-            |_s, _: motif_proto::capture::TargetsParams| capture.targets(),
-        ),
-        "capture.take" => Response::err(
-            id,
-            RpcError::internal("capture.take routed through JSON dispatcher"),
-        ),
+        // Server-scoped discovery. HTTP authentication and capture opt-in still apply.
+        "capture.targets" => match parse::<motif_proto::capture::TargetsParams>(req.params)
+            .and_then(|_| capture.targets())
+        {
+            Ok(targets) => Response::ok(id, targets),
+            Err(error) => Response::err(id, error),
+        },
 
         // pty.*
         "pty.create" => handle_pty_create(manager, conn, id, req.params),

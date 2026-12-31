@@ -9,7 +9,7 @@ Review sandbox.
 
 The container build intentionally omits the screen-capture backend because it
 does not have access to the host graphical session. Use a native `motifd` build
-on the workstation when remote screenshots are required.
+on macOS for Remote Desktop.
 
 ## Image
 

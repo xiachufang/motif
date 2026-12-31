@@ -649,7 +649,7 @@ fn classify_tsnet_log(
 /// Heuristic: tsnet log lines that signal network recovery (post-sleep, Wi-Fi
 /// switch, etc.) — exact substrings come from the upstream tailscale.com
 /// source (wgengine/userspace.go, wgengine/magicsock/magicsock.go,
-/// net/netmon/netmon.go) for v1.94.x. Adding new ones is safe: stick to
+/// net/netmon/netmon.go) for v1.106.8. Adding new ones is safe: stick to
 /// substrings that only appear on the event we care about.
 fn is_network_recovery_line(line: &str) -> bool {
     // wgengine/userspace.go: `LinkChange: all links down; pausing` /
@@ -658,26 +658,26 @@ fn is_network_recovery_line(line: &str) -> bool {
     if line.contains("LinkChange:") {
         return true;
     }
-    // magicsock/magicsock.go:1595 — direct rebind notice.
+    // magicsock/magicsock.go — direct rebind notice.
     if line.contains("magicsock: performing rebind") {
         return true;
     }
-    // magicsock/magicsock.go:1600 — rebind suppressed by throttle. Worth
+    // magicsock/magicsock.go — rebind suppressed by throttle. Worth
     // surfacing because it explains why a rebind didn't happen.
     if line.contains("magicsock: not performing") {
         return true;
     }
-    // magicsock/magicsock.go:961 — netcheck-detected send failure path.
+    // magicsock/magicsock.go — netcheck-detected send failure path.
     if line.contains("magicsock: last netcheck") {
         return true;
     }
-    // wgengine/userspace.go:1394/1398 — DNS / VPN reapply after major link
+    // wgengine/userspace.go — DNS / VPN reapply after major link
     // change; matches "set DNS config again after major link change" and the
     // matching error variant.
     if line.contains("after major link change") {
         return true;
     }
-    // net/netmon/netmon.go:390 — gateway flipped.
+    // net/netmon/netmon.go — gateway flipped.
     if line.contains("gateway and self IP changed") {
         return true;
     }
@@ -712,8 +712,19 @@ mod tests {
     use super::is_network_recovery_line;
 
     #[test]
+    fn configures_bundled_server_without_joining_a_tailnet() {
+        // Exercise the patched C bindings and Drop without starting tsnet.
+        let mut server = libtailscale::Tailscale::new();
+        server.set_hostname("motif-ffi-test").unwrap();
+        server
+            .set_control_url("https://controlplane.tailscale.com")
+            .unwrap();
+        server.set_ephemeral(true).unwrap();
+    }
+
+    #[test]
     fn classifies_link_change_and_rebind_lines() {
-        // All of these are real upstream log strings (tailscale.com@1.94.x).
+        // All of these are real upstream log strings (tailscale.com@1.106.8).
         // The first arm of each pair must classify as recovery; the second
         // must NOT, so we don't accidentally promote chatter to INFO.
         let recovery = [

@@ -124,7 +124,8 @@ void main() {
     await tester.pump();
 
     expect(find.text('Sessions'), findsOneWidget);
-    expect(find.text('Create terminal session'), findsOneWidget);
+    expect(find.text('Terminal'), findsOneWidget);
+    expect(find.text('Remote Desktop'), findsNothing);
     expect(app.isServerLive('s1'), isTrue);
   });
 

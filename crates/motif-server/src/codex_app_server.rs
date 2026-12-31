@@ -109,6 +109,10 @@ pub enum CodexLaunchError {
 }
 
 pub trait CodexLauncher: Send + Sync {
+    fn available(&self) -> bool {
+        true
+    }
+
     fn launch(
         &self,
         service_label: &str,
@@ -116,18 +120,38 @@ pub trait CodexLauncher: Send + Sync {
     ) -> Result<Arc<CodexAppServer>, CodexLaunchError>;
 }
 
-#[derive(Default)]
 pub struct SystemCodexLauncher {
     auto_install: bool,
+    available: bool,
+}
+
+impl Default for SystemCodexLauncher {
+    fn default() -> Self {
+        Self::new(false)
+    }
 }
 
 impl SystemCodexLauncher {
     pub fn new(auto_install: bool) -> Self {
-        Self { auto_install }
+        // Snapshot once at startup. Unauthenticated pings must never scan
+        // the filesystem, spawn Codex or trigger automatic installation.
+        let available = if auto_install && non_empty_env(CODEX_PATH_ENV).is_none() {
+            true
+        } else {
+            resolve_codex_program().is_ok()
+        };
+        Self {
+            auto_install,
+            available,
+        }
     }
 }
 
 impl CodexLauncher for SystemCodexLauncher {
+    fn available(&self) -> bool {
+        self.available
+    }
+
     fn launch(
         &self,
         service_label: &str,

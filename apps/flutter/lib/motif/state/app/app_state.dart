@@ -47,6 +47,7 @@ import '../workspace/workspace_lifecycle_controller.dart';
 import '../workspace/workspace_retention_policy.dart';
 import '../persistence/rzv_route_cache.dart';
 import '../server/server_instance.dart';
+import '../server/remote_desktop_controller.dart';
 import '../server/server_connection_pool.dart';
 import '../server/server_runtime_state.dart';
 import '../server/server_transport.dart';
@@ -521,6 +522,10 @@ class AppState {
       onChanged: () => _onServerAccessChanged(instance),
     );
     instance = ServerInstance(
+      desktop: RemoteDesktopController(
+        transport,
+        () => connectionPools.poolFor(serverId),
+      ),
       viewModel: viewModel,
       transport: transport,
       access: access,
@@ -573,17 +578,15 @@ class AppState {
     _pruneWarmWorkspaces();
     if (!target.isLive) {
       unawaited(
-        Future<void>.microtask(target.lifecycle.connect).catchError((
-          Object error,
-          StackTrace stackTrace,
-        ) {
-          Log.w(
-            'workspace connect failed server=$serverId session=$session',
-            name: 'motif.session',
-            error: error,
-            stackTrace: stackTrace,
-          );
-        }),
+        Future<void>.microtask(target.lifecycle.connect)
+            .catchError((Object error, StackTrace stackTrace) {
+              Log.w(
+                'workspace connect failed server=$serverId session=$session',
+                name: 'motif.session',
+                error: error,
+                stackTrace: stackTrace,
+              );
+            }),
       );
     }
     return target;
@@ -764,20 +767,14 @@ class AppState {
   }
 
   List<
-    ({
-      ServerViewModel viewModel,
-      SessionCatalogController sessions,
-      WorkspaceApi workspace,
-      bool isLive,
-    })
+    ({ServerViewModel viewModel, ServerCapabilities capabilities, bool isLive})
   >
   get connectedServerCapabilities {
     final result =
         <
           ({
             ServerViewModel viewModel,
-            SessionCatalogController sessions,
-            WorkspaceApi workspace,
+            ServerCapabilities capabilities,
             bool isLive,
           })
         >[];
@@ -791,8 +788,9 @@ class AppState {
       if (instance == null) continue;
       result.add((
         viewModel: viewModel,
-        sessions: instance.sessions,
-        workspace: instance.workspace,
+        capabilities:
+            instance.transport.lastPing?.sessionFeatures ??
+            (terminal: true, codex: false, remoteDesktop: false),
         isLive: viewModel.access.isReady,
       ));
     }

@@ -13,9 +13,33 @@ void main() {
   test('starts the embedded server on launch by default', () {
     const config = EmbeddedServerConfig();
 
+    expect(config.allowRemoteDesktop, isFalse);
     expect(config.autostart, isTrue);
-    expect(config.allowScreenCapture, isFalse);
     expect(config.toRuntimeJson()['listen_mode'], 'lan');
+  });
+
+  test('remote desktop is a separate opt-in', () {
+    const config = EmbeddedServerConfig(allowRemoteDesktop: true);
+    expect(config.toRuntimeJson()['allow_remote_desktop'], isTrue);
+    expect(config.toRuntimeJson().containsKey('allow_screen_capture'), isFalse);
+    for (final enabled in [true, false]) {
+      expect(
+        embeddedServerConfigFromJson({
+          'allow_remote_desktop': true,
+          'allow_screen_capture': enabled,
+        }).allowRemoteDesktop,
+        enabled,
+      );
+    }
+    expect(
+      embeddedServerConfigFromJson(config.toPersistedJson()).allowRemoteDesktop,
+      isTrue,
+    );
+    expect(
+      embeddedServerConfigFromJson({'allow_screen_capture': true})
+          .allowRemoteDesktop,
+      isFalse,
+    );
   });
 
   test('loads legacy config with a missing push relay field', () {
@@ -39,7 +63,6 @@ void main() {
     expect(config.rzvRelay, 'us.allsunday.io:8765');
     expect(config.autostart, isTrue);
     expect(config.pushRelayUrl, kDefaultPushRelayAddress);
-    expect(config.allowScreenCapture, isFalse);
   });
 
   test('fresh config defaults to the public Free Relay', () {
@@ -76,7 +99,6 @@ void main() {
     expect(config.rzvRelay, defaults.rzvRelay);
     expect(config.pushRelayUrl, defaults.pushRelayUrl);
     expect(config.autostart, defaults.autostart);
-    expect(config.allowScreenCapture, defaults.allowScreenCapture);
     expect(config.toPersistedJson()['listen_mode'], 'lan');
   });
 
@@ -91,19 +113,6 @@ void main() {
     final config = embeddedServerConfigFromJson({'autostart': false});
 
     expect(config.autostart, isFalse);
-  });
-
-  test('persists remote screenshot opt-in for the embedded server', () {
-    const config = EmbeddedServerConfig(allowScreenCapture: true);
-
-    expect(config.toPersistedJson()['allow_screen_capture'], isTrue);
-    expect(config.toRuntimeJson()['allow_screen_capture'], isTrue);
-    expect(
-      embeddedServerConfigFromJson({
-        'allow_screen_capture': true,
-      }).allowScreenCapture,
-      isTrue,
-    );
   });
 
   test('persisted embedded config excludes the relay JWT', () {
@@ -154,9 +163,9 @@ void main() {
 
     expect(service.config.rzvJwt, 'legacy.jwt.value');
     expect(secrets.values[kEmbeddedRzvJwtSecretKey], 'legacy.jwt.value');
-    final persisted =
-        jsonDecode(prefs.getString('motif.embedded.v1')!)
-            as Map<String, dynamic>;
+    final persisted = jsonDecode(
+      prefs.getString('motif.embedded.v1')!,
+    ) as Map<String, dynamic>;
     expect((persisted['rzv'] as Map).containsKey('jwt'), isFalse);
   });
 

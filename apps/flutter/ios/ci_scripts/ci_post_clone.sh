@@ -51,9 +51,9 @@ export HOMEBREW_NO_INSTALL_CLEANUP=1
 
 retry brew install go
 
-# Match the GitHub release workflows and libtailscale's minimum Go version.
+# Match the GitHub release workflows for libtailscale.
 # The installed go command downloads and runs this exact compiler as needed.
-export GOTOOLCHAIN=go1.27.1
+export GOTOOLCHAIN=go1.27.5
 retry go version
 
 # The default execution directory of this script is the ci_scripts directory.
@@ -115,7 +115,7 @@ retry "$CI_PRIMARY_REPOSITORY_PATH/scripts/build_ghostty.sh" \
   -Demit-lib-vt=true --fetch
 
 # Prebuild libtailscale for iOS device (Go c-archive wrapped into a dylib). The
-# hook otherwise clones tailscale/libtailscale and runs `make` in the sandboxed
+# hook otherwise downloads Go modules and compiles them in the sandboxed
 # build phase; do it here into build/native/tailscale/iphoneos/ (a hook scan
 # path) so the in-build hook finds it prebuilt. `go` is installed above.
 # iOS doesn't use motif-embed (desktop-only) or cargo, so no Rust needed here.

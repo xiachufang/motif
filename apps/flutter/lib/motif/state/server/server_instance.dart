@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'coding_agent_hooks_controller.dart';
 import 'device_controller.dart';
+import 'remote_desktop_controller.dart';
 import 'server_access_controller.dart';
 import 'server_transport.dart';
 import 'server_view_models.dart';
@@ -15,6 +16,7 @@ final class ServerInstance {
     required this.transport,
     required this.access,
     required this.sessions,
+    required this.desktop,
     required this.device,
     required this.codingAgentHooks,
     required this.workspace,
@@ -24,6 +26,7 @@ final class ServerInstance {
   final ServerTransport transport;
   final ServerAccessController access;
   final SessionCatalogController sessions;
+  final RemoteDesktopController desktop;
   final DeviceController device;
   final CodingAgentHooksController codingAgentHooks;
 
@@ -34,9 +37,13 @@ final class ServerInstance {
   String get id => viewModel.id;
   bool get isLive => transport.isLive;
 
-  Future<void> close() => access.disconnect();
+  Future<void> close() async {
+    await desktop.close();
+    await access.disconnect();
+  }
 
   void dispose() {
+    desktop.dispose();
     access.dispose();
     device.dispose();
     unawaited(transport.close());

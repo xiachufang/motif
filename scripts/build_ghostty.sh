@@ -21,4 +21,10 @@ fi
 "$SCRIPT_DIR/apply_ghostty_patches.sh" "$GHOSTTY_DIR"
 
 cd "$GHOSTTY_DIR"
+# Ghostty resolves Apple SDK paths with xcrun during Zig configuration. Zig
+# 0.17 can reuse those paths after Xcode replaces the SDK. Re-run configuration
+# on Darwin while keeping the compiled objects cached.
+if [[ "$OSTYPE" == darwin* ]]; then
+  set -- --cache-poison=poisoned "$@"
+fi
 exec "$ZIG_BIN" build "$@"

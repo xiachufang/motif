@@ -147,11 +147,13 @@ for image tags, configuration, and GHCR details.
 # Local dev: a loopback listener is plaintext + unauthenticated.
 ./target/release/motifd --listen 127.0.0.1:7777
 
-# A standalone build also needs `--features screen-capture`; then explicitly
-# allow authenticated, attached clients to take one-shot screenshots.
-./target/release/motifd --listen 127.0.0.1:7777 --allow-screen-capture
+# On macOS, build with --features screen-capture to enable Remote Desktop.
+./target/release/motifd --listen 127.0.0.1:7777 --allow-remote-desktop
 
-# Browser — open http://localhost:7777; the embedded Flutter Web client
+# Desktop-only host with no Terminal, Codex or filesystem endpoints.
+./target/release/motifd --listen 127.0.0.1:7777 --allow-remote-desktop --desktop-only
+
+# Browser (standard mode) — open http://localhost:7777; the embedded Flutter Web client
 # auto-configures itself to the motifd origin on first launch.
 ```
 

@@ -5,10 +5,9 @@ import '../log/log.dart';
 import 'macos_permissions.dart';
 
 const String kMacosInitialPermissionsRequestedKey =
-    'motif.macos.initialPermissionsRequested.v1';
+    'motif.server.macos.initialPermissionsRequested.v1';
 
-/// Requests Motif's macOS permissions once, after the first frame has made the
-/// app window available for native consent UI.
+/// One consent pass when the user first opens Server, independent of Client startup.
 final class MacosFirstLaunchPermissions {
   MacosFirstLaunchPermissions({
     MacosPermissions? permissions,
@@ -26,33 +25,24 @@ final class MacosFirstLaunchPermissions {
   Future<SharedPreferences>? _loadedPreferences;
   Future<void>? _running;
 
-  Future<void> requestIfNeeded() {
+  Future<void> requestIfNeeded({bool Function()? isActive}) {
     if (!_supported) return Future<void>.value();
-    return _running ??= _requestIfNeeded();
+    return _running ??= _requestIfNeeded(isActive)
+        .whenComplete(() => _running = null);
   }
 
-  Future<void> _requestIfNeeded() async {
+  Future<void> _requestIfNeeded(bool Function()? isActive) async {
     final preferences = await (_loadedPreferences ??=
         _providedPreferences ?? SharedPreferences.getInstance());
     if (preferences.getBool(kMacosInitialPermissionsRequestedKey) == true) {
       return;
     }
 
-    // Persist before opening any system UI. A quit/relaunch while System
-    // Settings is open must not start the entire prompt train again.
+    if (isActive?.call() == false) return;
+    final statuses = await _permissions.getStatuses();
+    if (isActive?.call() == false) return;
+    // A relaunch from System Settings must not repeat the consent sequence.
     await preferences.setBool(kMacosInitialPermissionsRequestedKey, true);
-
-    MacosPermissionStatuses statuses = const {};
-    try {
-      statuses = await _permissions.getStatuses();
-    } catch (error, stackTrace) {
-      Log.w(
-        'Could not read initial macOS permission statuses',
-        name: 'motif.permissions',
-        error: error,
-        stackTrace: stackTrace,
-      );
-    }
 
     // The first three APIs wait for user interaction. Accessibility is last
     // because its native prompt is asynchronous and would otherwise overlap
@@ -64,7 +54,8 @@ final class MacosFirstLaunchPermissions {
       MacosPermission.accessibility,
     ];
     for (final permission in requestOrder) {
-      if (statuses[permission] == MacosPermissionStatus.granted) continue;
+      if (isActive?.call() == false) break;
+      if (statuses[permission] != MacosPermissionStatus.notGranted) continue;
       try {
         await _permissions.request(permission);
       } catch (error, stackTrace) {

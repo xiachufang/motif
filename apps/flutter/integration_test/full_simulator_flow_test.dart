@@ -12,6 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:motif/motif/models/motif_proto.dart';
 import 'package:motif/motif/models/settings.dart';
+import 'package:motif/motif/platform/secret_store.dart';
+import 'package:motif/motif/platform/services.dart';
 import 'package:motif/motif/state/app/app_state.dart';
 import 'package:motif/motif/state/connection/connection_state.dart';
 import 'package:motif/motif/state/server/server_probe.dart';
@@ -44,7 +46,14 @@ void main() {
     }
 
     SharedPreferences.setMockInitialValues({});
-    final app = await AppState.load();
+    final app = await AppState.load(
+      platform: PlatformServices(
+        tailscale: NoopTailscaleService(),
+        speech: NoopSpeechService(),
+        push: NoopPushService(),
+        secrets: PreferencesSecretStore(),
+      ),
+    );
     final stamp = DateTime.now().microsecondsSinceEpoch;
     final session = 'sim-flow-$stamp';
     const workdir = '/Users/feichao/Developer/flutter_ghostty';
@@ -113,21 +122,16 @@ void main() {
       expect(find.text('Local motifd'), findsWidgets);
       expect(server.isLive, isTrue);
 
-      await tester.tap(find.byTooltip('Create session').last);
-      await tester.pumpAndSettle();
-      await _enterField(tester, 'Name', session);
-      await _enterField(tester, 'Working directory', workdir);
-      await tester.tap(find.text('Create'));
-      await tester.pumpAndSettle();
-
-      await _pumpUntil(
-        tester,
-        () => server.viewModel.sessions.sessions.any(
-          (candidate) => candidate.name == session,
-        ),
-        reason: 'new session appears',
+      // Use an isolated workspace so this test cannot write into the user's default terminal.
+      expect(
+        find.text('Remote Desktop'),
+        server.transport.lastPing?.supportsRemoteDesktop == true
+            ? findsOneWidget
+            : findsNothing,
       );
-      await tester.tap(find.text(session).first);
+      await server.sessions.create(session, workdir);
+      app.requestOpenSession(serverId: serverId, session: session);
+      await tester.pump();
       await tester.pumpAndSettle();
       activeWorkspace = app.workspaceForSession(serverId, session);
       final workspace = activeWorkspace;

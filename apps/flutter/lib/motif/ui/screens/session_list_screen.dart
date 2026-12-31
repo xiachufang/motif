@@ -1,28 +1,32 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart'
+    show MethodChannel, MissingPluginException, PlatformException;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_observation/flutter_observation.dart';
 
-import '../../models/motif_proto.dart';
 import '../../models/settings.dart';
+import '../../models/motif_proto.dart' show ServerCapabilities;
+import '../../state/embedded/embedded_server_models.dart'
+    show kEmbeddedServerId;
 import '../../platform/window_title.dart';
 import '../../state/app/app_state.dart';
 import '../../state/connection/connection_state.dart';
 import '../../state/app/motif_scope.dart';
 import '../../state/server/server_view_models.dart';
-import '../../state/server/session_catalog_controller.dart';
-import '../../state/workspace/workspace_api.dart';
 import '../app.dart';
 import '../theme/motif_theme.dart';
 import '../widgets/connection_details_dialog.dart';
 import '../widgets/motif_form.dart';
 import '../widgets/motif_status_badge.dart';
 import '../widgets/observation_select.dart';
-import '../widgets/rename_dialog.dart';
+
 import '../widgets/tailscale_section.dart';
 import '../widgets/top_toast.dart';
 import 'add_server_flow.dart';
-import 'create_session_dialog.dart';
+import 'screen_capture_flow.dart';
 import '../integration/app_codex_screen.dart';
 import 'server_edit_sheet.dart';
 import 'session_list_settings_sheet.dart';
@@ -35,18 +39,6 @@ part 'session_list_screen.g.dart';
 class SessionListScreen extends StatefulWidget {
   const SessionListScreen({super.key});
 
-  /// Human-friendly age from an epoch-seconds (or ms) timestamp.
-  static String relativeTime(int ts) {
-    final ms = ts > 100000000000 ? ts : ts * 1000; // accept s or ms
-    final d = DateTime.now().difference(
-      DateTime.fromMillisecondsSinceEpoch(ms),
-    );
-    if (d.inSeconds < 60) return 'just now';
-    if (d.inMinutes < 60) return '${d.inMinutes}m ago';
-    if (d.inHours < 24) return '${d.inHours}h ago';
-    return '${d.inDays}d ago';
-  }
-
   @override
   State<SessionListScreen> createState() => _SessionListScreenState();
 }
@@ -55,10 +47,32 @@ class _SessionListScreenState extends State<SessionListScreen>
     with RouteAware, WidgetsBindingObserver {
   Future<void>? _refreshAllFuture;
   ModalRoute<void>? _route;
+  bool _androidHevc = false;
+
+  bool _canViewDesktop(String serverId) =>
+      supportsRemoteDesktopClient &&
+      (defaultTargetPlatform != TargetPlatform.android || _androidHevc) &&
+      !(defaultTargetPlatform == TargetPlatform.macOS &&
+          serverId == kEmbeddedServerId);
+
+  Future<void> _checkAndroidDecoder() async {
+    try {
+      final supported = await const MethodChannel('motif/desktop')
+          .invokeMethod<bool>('supported');
+      if (supported == true && mounted) setState(() => _androidHevc = true);
+    } on MissingPluginException {
+      // Older Android hosts don't register the decoder.
+    } on PlatformException {
+      // Leave the entry hidden if the device cannot enumerate codecs.
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      unawaited(_checkAndroidDecoder());
+    }
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _syncWindowTitle();
@@ -183,78 +197,117 @@ class _SessionListScreenState extends State<SessionListScreen>
         ],
         // actionsPadding: const EdgeInsets.only(right: MotifSpacing.xs),
       ),
-      body: RefreshIndicator(
-        triggerMode: RefreshIndicatorTriggerMode.anywhere,
-        onRefresh: _refreshAll,
-        child: groups.isEmpty
-            ? _SessionListEmptyState(
-                key: const ValueKey('session-list-empty'),
-                app: app,
-                onAddServer: _addAndConnectServer,
-                onConnectServer: _connectServer,
-                onSetupTransport: _setupTransport,
-              )
-            : ListView.separated(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(
-                  MotifSpacing.lg,
-                  MotifSpacing.md,
-                  MotifSpacing.lg,
-                  MotifSpacing.xl,
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: RefreshIndicator(
+          triggerMode: RefreshIndicatorTriggerMode.anywhere,
+          onRefresh: _refreshAll,
+          child: groups.isEmpty
+              ? _SessionListEmptyState(
+                  key: const ValueKey('session-list-empty'),
+                  app: app,
+                  onAddServer: _addAndConnectServer,
+                  onConnectServer: _connectServer,
+                  onSetupTransport: _setupTransport,
+                )
+              : ListView.separated(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(
+                    MotifSpacing.lg,
+                    MotifSpacing.md,
+                    MotifSpacing.lg,
+                    MotifSpacing.xl,
+                  ),
+                  itemCount: groups.length,
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(height: MotifSpacing.xl),
+                  itemBuilder: (context, index) {
+                    final group = groups[index];
+                    return _ServerSessionSection(
+                      key: ValueKey(group.viewModel.id),
+                      server: group.viewModel,
+                      openingDesktop: _opening?.id == group.viewModel.id
+                          ? _opening?.desktop
+                          : null,
+                      isLive: group.isLive,
+                      capabilities: group.capabilities,
+                      viewState: app.serverViewState(group.viewModel.id),
+                      onRefresh: () =>
+                          app.refreshServerSessions(group.viewModel.id),
+                      onOpenTerminal: () => _open(app, group.viewModel.profile),
+                      onOpenDesktop: !_canViewDesktop(group.viewModel.id)
+                          ? null
+                          : () => _open(
+                              app,
+                              group.viewModel.profile,
+                              desktop: true,
+                            ),
+                      onOpenCodex: () =>
+                          _openCodex(context, app, group.viewModel.profile),
+                    );
+                  },
                 ),
-                itemCount: groups.length,
-                separatorBuilder: (_, _) =>
-                    const SizedBox(height: MotifSpacing.xl),
-                itemBuilder: (context, index) {
-                  final group = groups[index];
-                  return _ServerSessionSection(
-                    key: ValueKey(group.viewModel.id),
-                    server: group.viewModel,
-                    sessions: group.sessions,
-                    workspace: group.workspace,
-                    isLive: group.isLive,
-                    supportsCodex:
-                        app
-                            .existingServerInstance(group.viewModel.id)
-                            ?.transport
-                            .lastPing
-                            ?.supportsCodex ==
-                        true,
-                    viewState: app.serverViewState(group.viewModel.id),
-                    onRefresh: () =>
-                        app.refreshServerSessions(group.viewModel.id),
-                    onAttach: (session) =>
-                        _attach(context, app, group.viewModel.profile, session),
-                    onOpenCodex: () =>
-                        _openCodex(context, app, group.viewModel.profile),
-                    onDestroy: (session) =>
-                        app.destroySession(group.viewModel.id, session),
-                  );
-                },
-              ),
+        ),
       ),
     );
   }
 
-  void _attach(
-    BuildContext context,
+  ({String id, bool desktop})? _opening;
+
+  Future<void> _open(
     AppState app,
-    MotifServer server,
-    SessionInfo session,
-  ) {
-    // Navigate immediately; SessionScreen performs the attach itself and shows
-    // a connecting overlay, so opening a session never blocks on the network.
-    unawaited(app.servers.setActive(server.id));
-    app.workspaceForSession(server.id, session.name);
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        settings: RouteSettings(
-          name: sessionRouteName(server.id, session.name),
+    MotifServer server, {
+    bool desktop = false,
+  }) async {
+    if (_opening != null) return;
+    if (desktop) {
+      if (!_canViewDesktop(server.id)) return;
+      final ping = app.existingServerInstance(server.id)?.transport.lastPing;
+      if (ping?.supportsRemoteDesktop != true) {
+        showMotifToast(
+          context,
+          'On the Mac, enable “Allow live desktop control”, then reconnect.',
+        );
+        return;
+      }
+    }
+    setState(() => _opening = (id: server.id, desktop: desktop));
+    try {
+      if (desktop) {
+        unawaited(app.servers.setActive(server.id));
+        await showRemoteDesktop(
+          context,
+          app.serverInstance(server.id).desktop,
+          serverId: server.id,
+        );
+        return;
+      }
+      final session = await app
+          .serverInstance(server.id)
+          .sessions
+          .ensureTerminal();
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      unawaited(app.servers.setActive(server.id));
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          settings: RouteSettings(
+            name: sessionRouteName(server.id, session.name),
+          ),
+          builder: (_) =>
+              SessionScreen(serverId: server.id, session: session.name),
         ),
-        builder: (_) =>
-            SessionScreen(serverId: server.id, session: session.name),
-      ),
-    );
+      );
+    } catch (error) {
+      if (mounted) {
+        showMotifToast(
+          context,
+          'Could not open ${desktop ? "Remote Desktop" : "Terminal"}: $error',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _opening = null);
+    }
   }
 
   void _openCodex(BuildContext context, AppState app, MotifServer server) {
@@ -272,27 +325,25 @@ class _SessionListScreenState extends State<SessionListScreen>
 @ObservationWidget()
 class _ServerSessionSection extends _$_ServerSessionSection {
   final ServerViewModel server;
-  final SessionCatalogController sessions;
-  final WorkspaceApi workspace;
   final bool isLive;
-  final bool supportsCodex;
+  final ServerCapabilities capabilities;
+  final bool? openingDesktop;
   final ServerConnectionViewState viewState;
   final Future<void> Function() onRefresh;
-  final ValueChanged<SessionInfo> onAttach;
+  final VoidCallback onOpenTerminal;
+  final VoidCallback? onOpenDesktop;
   final VoidCallback onOpenCodex;
-  final Future<void> Function(String session) onDestroy;
 
   const _ServerSessionSection({
     required this.server,
-    required this.sessions,
-    required this.workspace,
     required this.isLive,
-    required this.supportsCodex,
+    required this.capabilities,
+    required this.openingDesktop,
     required this.viewState,
     required this.onRefresh,
-    required this.onAttach,
+    required this.onOpenTerminal,
     required this.onOpenCodex,
-    required this.onDestroy,
+    required this.onOpenDesktop,
     super.key,
   });
 
@@ -309,34 +360,51 @@ class _ServerSessionSection extends _$_ServerSessionSection {
         onRefresh: onRefresh,
       ),
       children: [
-        _CreateSessionRow(
-          onPressed: isLive ? () => unawaited(_createAndAttach(context)) : null,
-        ),
-        if (supportsCodex)
-          _CodexRow(serverId: server.id, onOpen: isLive ? onOpenCodex : null),
-        for (final session in server.sessions.sessions)
-          _SessionRow(
-            serverId: server.id,
-            session: session,
-            onAttach: () => onAttach(session),
-            onRename: (customName) => sessions.rename(session.name, customName),
-            onDestroy: () => onDestroy(session.name),
+        if (capabilities.terminal)
+          _FeatureRow(
+            key: ValueKey('open-terminal-${server.id}'),
+            busy: openingDesktop == false,
+            icon: Icons.terminal,
+            title: 'Terminal',
+            subtitle: 'Open the server terminal',
+            onOpen: isLive ? onOpenTerminal : null,
+          ),
+        if (capabilities.codex)
+          _FeatureRow(
+            key: ValueKey('open-codex-${server.id}'),
+            icon: Icons.auto_awesome_outlined,
+            title: 'Codex',
+            subtitle: 'Open the server Codex workspace',
+            onOpen: isLive ? onOpenCodex : null,
+          ),
+        if (capabilities.remoteDesktop && onOpenDesktop != null)
+          _FeatureRow(
+            key: ValueKey('open-remote-desktop-${server.id}'),
+            busy: openingDesktop == true,
+            icon: Icons.monitor_outlined,
+            title: 'Remote Desktop',
+            subtitle: 'View and control a remote display',
+            onOpen: isLive ? onOpenDesktop : null,
           ),
       ],
     );
   }
-
-  Future<void> _createAndAttach(BuildContext context) async {
-    final session = await createSessionWithDialog(context, sessions, workspace);
-    if (session == null || !context.mounted) return;
-    onAttach(session);
-  }
 }
 
-class _CodexRow extends StatelessWidget {
-  const _CodexRow({required this.serverId, required this.onOpen});
+class _FeatureRow extends StatelessWidget {
+  const _FeatureRow({
+    required super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onOpen,
+    this.busy = false,
+  });
 
-  final String serverId;
+  final bool busy;
+  final IconData icon;
+  final String title;
+  final String subtitle;
   final VoidCallback? onOpen;
 
   @override
@@ -344,7 +412,6 @@ class _CodexRow extends StatelessWidget {
     final c = context.motif;
     final enabled = onOpen != null;
     return InkWell(
-      key: ValueKey('open-codex-$serverId'),
       onTap: onOpen,
       child: Padding(
         padding: const EdgeInsets.symmetric(
@@ -354,7 +421,7 @@ class _CodexRow extends StatelessWidget {
         child: Row(
           children: [
             Icon(
-              Icons.auto_awesome_outlined,
+              icon,
               color: enabled ? c.accent : c.textTertiary,
               size: MotifIconSize.md,
             ),
@@ -364,7 +431,7 @@ class _CodexRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Codex',
+                    title,
                     style: MotifType.body.copyWith(
                       color: enabled ? c.textPrimary : c.textTertiary,
                       fontWeight: FontWeight.w600,
@@ -372,237 +439,20 @@ class _CodexRow extends StatelessWidget {
                   ),
                   const SizedBox(height: MotifSpacing.xs),
                   Text(
-                    'Open the server Codex workspace',
+                    subtitle,
                     style: MotifType.micro.copyWith(color: c.textSecondary),
                   ),
                 ],
               ),
             ),
-            Icon(Icons.chevron_right, color: c.textTertiary, size: 20),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SessionRow extends StatelessWidget {
-  final String serverId;
-  final SessionInfo session;
-  final VoidCallback onAttach;
-  final Future<void> Function(String? customName) onRename;
-  final Future<void> Function() onDestroy;
-
-  const _SessionRow({
-    required this.serverId,
-    required this.session,
-    required this.onAttach,
-    required this.onRename,
-    required this.onDestroy,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.motif;
-    final clients = session.clientCount ?? 0;
-    return Dismissible(
-      key: ValueKey('session-$serverId-${session.name}'),
-      direction: DismissDirection.endToStart,
-      background: Container(
-        color: c.danger,
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: MotifSpacing.lg),
-        child: const Icon(Icons.delete, color: Colors.white),
-      ),
-      confirmDismiss: (_) => _confirmDestroy(context, session.displayName),
-      onDismissed: (_) => unawaited(_destroySession(context)),
-      child: InkWell(
-        onTap: onAttach,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: MotifSpacing.lg,
-            vertical: MotifSpacing.sm,
-          ),
-          child: Row(
-            children: [
-              Icon(
-                Icons.terminal_rounded,
-                color: c.textSecondary,
-                size: MotifIconSize.md,
-              ),
-              const SizedBox(width: MotifSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      session.displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: MotifType.body.copyWith(
-                        color: c.textPrimary,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    if (session.workdir != null &&
-                        session.workdir!.isNotEmpty) ...[
-                      const SizedBox(height: MotifSpacing.xs),
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.folder_outlined,
-                            size: 11,
-                            color: c.textSecondary,
-                          ),
-                          const SizedBox(width: 4),
-                          Expanded(
-                            child: Text(
-                              session.workdir!,
-                              overflow: TextOverflow.ellipsis,
-                              style: MotifType.monoSmall.copyWith(
-                                color: c.textSecondary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                    const SizedBox(height: MotifSpacing.xs),
-                    Row(
-                      children: [
-                        if (clients > 0) ...[
-                          Icon(Icons.group, size: 12, color: c.accent),
-                          const SizedBox(width: 4),
-                          Text(
-                            '$clients attached',
-                            style: MotifType.micro.copyWith(
-                              color: c.accent,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                        ],
-                        if (session.createdAt != null)
-                          Text(
-                            SessionListScreen.relativeTime(session.createdAt!),
-                            style: MotifType.micro.copyWith(
-                              color: c.textTertiary,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: MotifSpacing.sm),
-              IconButton(
-                key: ValueKey('rename-session-$serverId-${session.name}'),
-                tooltip: 'Rename session',
-                icon: const Icon(Icons.edit_outlined, size: 18),
-                color: c.textSecondary,
-                onPressed: () => unawaited(_renameSession(context)),
-              ),
+            if (busy)
+              const SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            else
               Icon(Icons.chevron_right, color: c.textTertiary, size: 20),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _renameSession(BuildContext context) async {
-    final name = await showRenameDialog(
-      context,
-      title: 'Rename session',
-      initialValue: session.displayName,
-      helperText: 'Leave empty to use the original name.',
-      fieldKey: const ValueKey('rename-session-field'),
-      saveKey: const ValueKey('rename-session-save'),
-    );
-    if (name == null || !context.mounted) return;
-    try {
-      await onRename(name);
-    } catch (error) {
-      if (context.mounted) {
-        showMotifToast(context, 'Rename session failed: $error');
-      }
-    }
-  }
-
-  Future<bool> _confirmDestroy(BuildContext context, String name) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('Destroy "$name"?'),
-        content: const Text(
-          'This kills the session and its terminals on the server.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(
-              foregroundColor: Theme.of(dialogContext).colorScheme.error,
-            ),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Destroy'),
-          ),
-        ],
-      ),
-    );
-    return ok ?? false;
-  }
-
-  Future<void> _destroySession(BuildContext context) async {
-    // This row is removed synchronously by WorkspaceConnectionController's optimistic update, so
-    // retain the root Overlay's stable context for reporting an async failure.
-    final toastContext = Overlay.of(context, rootOverlay: true).context;
-    try {
-      await onDestroy();
-    } catch (e) {
-      if (toastContext.mounted) {
-        showMotifToast(toastContext, 'Destroy failed: $e');
-      }
-    }
-  }
-}
-
-class _CreateSessionRow extends StatelessWidget {
-  final VoidCallback? onPressed;
-
-  const _CreateSessionRow({required this.onPressed});
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.motif;
-    final enabled = onPressed != null;
-    final color = enabled ? c.accent : c.textTertiary;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onPressed,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: MotifSpacing.lg,
-            vertical: MotifSpacing.md,
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.add_circle, color: color, size: MotifIconSize.md),
-              const SizedBox(width: MotifSpacing.md),
-              Expanded(
-                child: Text(
-                  'Create terminal session',
-                  style: MotifType.body.copyWith(
-                    color: color,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
+          ],
         ),
       ),
     );

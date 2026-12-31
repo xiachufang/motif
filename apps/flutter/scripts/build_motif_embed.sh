@@ -80,6 +80,11 @@ fi
 # native-asset bundler copies it into the app's Frameworks (mirrors how the
 # libtailscale dylib is wrapped).
 if [[ "$os" == "macos" ]]; then
+  # Stripping Mach-O symbols can misalign the LINKEDIT string pool. This
+  # affects both host proc macros and the embedded dylib loaded by Flutter.
+  export CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP="${CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP:-none}"
+  cargo_features+=(--config 'profile.release.package.motif-embed.strip="none"')
+
   # `-headerpad_max_install_names` reserves space in the Mach-O load commands so
   # the native-asset bundler can rewrite this dylib's dependency install names
   # (libghostty-vt / libtailscale / objective_c) to their absolute

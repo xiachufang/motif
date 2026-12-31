@@ -4,6 +4,7 @@
 use std::path::Path;
 
 fn main() {
+    build_desktop();
     println!("cargo:rerun-if-changed=../../apps/flutter/build/web");
     println!("cargo:rerun-if-changed=../../apps/flutter/web");
     println!("cargo:rerun-if-changed=../../apps/flutter/lib");
@@ -64,4 +65,89 @@ fn copy_tree(src: &Path, dst: &Path) {
             }
         }
     }
+}
+
+// Keep the Apple adapter out of non-macOS and headless builds.
+fn build_desktop() {
+    if std::env::var_os("CARGO_FEATURE_SCREEN_CAPTURE").is_none()
+        || std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos")
+    {
+        return;
+    }
+    use std::process::Command;
+    println!("cargo:rerun-if-changed=src/desktop.m");
+    println!("cargo:rerun-if-changed=src/virtual_display.h");
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
+        "aarch64" => "arm64",
+        "x86_64" => "x86_64",
+        _ => panic!("unsupported Mac architecture"),
+    };
+    assert!(Command::new("xcrun")
+        .args([
+            "--sdk",
+            "macosx",
+            "clang",
+            "-arch",
+            arch,
+            "-fobjc-arc",
+            "-fblocks",
+            "-O2",
+            "-c",
+            "src/desktop.m",
+            "-o"
+        ])
+        .arg(out.join("desktop.o"))
+        .status()
+        .unwrap()
+        .success());
+    println!("cargo:rerun-if-changed=src/desktop_vision.h");
+    println!("cargo:rerun-if-changed=src/desktop/tailvision/src");
+    println!("cargo:rerun-if-changed=src/desktop/tailvision/include");
+    let mut objects = vec![out.join("desktop.o")];
+    for unit in [
+        "session", "content", "hardware", "budget", "actuator", "feedback",
+    ] {
+        let object = out.join(format!("tailvision_{unit}.o"));
+        assert!(Command::new("xcrun")
+            .args([
+                "--sdk",
+                "macosx",
+                "clang",
+                "-arch",
+                arch,
+                "-O2",
+                "-std=c11",
+                "-ffp-contract=off",
+                "-c"
+            ])
+            .arg(format!("src/desktop/tailvision/src/{unit}.c"))
+            .arg("-o")
+            .arg(&object)
+            .status()
+            .unwrap()
+            .success());
+        objects.push(object);
+    }
+    assert!(Command::new("ar")
+        .arg("rcs")
+        .arg(out.join("libmotifdesktop.a"))
+        .args(objects)
+        .status()
+        .unwrap()
+        .success());
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=motifdesktop");
+    for f in [
+        "AppKit",
+        "Foundation",
+        "CoreMedia",
+        "CoreVideo",
+        "VideoToolbox",
+        "CoreGraphics",
+        "ApplicationServices",
+    ] {
+        println!("cargo:rustc-link-lib=framework={f}");
+    }
+    println!("cargo:rustc-link-arg=-Wl,-weak_framework,ScreenCaptureKit");
 }

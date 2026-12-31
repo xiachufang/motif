@@ -124,7 +124,8 @@ the native path with `--dart-define=MOTIF_NATIVE_TERMINAL=false`.
 Native tailnet access via `libtailscale` over FFI (`lib/motif/platform/
 tailscale_*.dart`). `flutter build` / `flutter run` automatically builds the
 target platform's `libtailscale` dynamic library into `build/native/tailscale/…`
-when a matching dynamic library is not already present. The build hook emits it
+when missing or older than the shared Go dependency files in
+`../../crates/libtailscale-sys/` (Go 1.27.4+ and CGO). The build hook emits it
 as a bundled `DynamicLoadingBundled()` native asset; iOS also packages only the
 generated dynamic framework. The native app then uses the real
 `TailscaleNativeService` (a loopback SOCKS5 proxy; RPC routes through it for

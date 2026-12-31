@@ -86,9 +86,12 @@ pub struct MenuConfig {
     /// Start the embedded server automatically when the app launches. The
     /// host (Flutter) acts on this; the embed crate just round-trips it.
     pub autostart: bool,
-    /// Explicit consent for clients to capture this desktop's displays/windows.
+    // Older hosts sent this extra opt-in. It can only restrict live control.
+    #[serde(default, skip_serializing)]
+    pub allow_screen_capture: Option<bool>,
+    /// Explicit opt-in for live display and remote keyboard/pointer control.
     #[serde(default)]
-    pub allow_screen_capture: bool,
+    pub allow_remote_desktop: bool,
 }
 
 fn default_port() -> u16 {
@@ -108,7 +111,8 @@ impl Default for MenuConfig {
             rzv: RzvConfig::default(),
             push_relay_url: default_push_relay_url(),
             autostart: true,
-            allow_screen_capture: false,
+            allow_screen_capture: None,
+            allow_remote_desktop: false,
         }
     }
 }
@@ -256,7 +260,9 @@ impl MenuConfig {
                 rzv_direct,
                 token,
                 push_relay_url: normalize_push_relay_url(&self.push_relay_url),
-                allow_screen_capture: self.allow_screen_capture,
+                desktop_only: false,
+                allow_remote_desktop: self.allow_remote_desktop
+                    && self.allow_screen_capture != Some(false),
                 auto_install_codex: true,
             },
             pairing_uri,
@@ -383,7 +389,7 @@ mod tests {
         assert_eq!(c.tailscale.hostname, "my-dev");
         assert_eq!(c.push_relay_url, DEFAULT_PUSH_RELAY_ADDRESS);
         assert!(c.autostart);
-        assert!(c.allow_screen_capture);
+        assert!(!c.allow_remote_desktop);
     }
 
     #[test]
