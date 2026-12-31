@@ -206,8 +206,8 @@ void main() {
           status: const EmbeddedServerStatus(running: true),
         );
         await _pumpSettings(tester, service);
-        expect(find.text('STARTUP AND ACCESS'), findsOneWidget);
-        await tester.tap(find.text('Allow live desktop control'));
+        expect(find.text('SERVICES'), findsOneWidget);
+        await tester.tap(find.text('Remote Desktop'));
         await tester.pumpAndSettle();
         expect(service.config.allowRemoteDesktop, isFalse);
         await tester.tap(find.text('Save'));

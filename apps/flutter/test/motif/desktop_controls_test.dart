@@ -27,6 +27,29 @@ class _Sink extends Fake implements WebSocketSink {
 }
 
 void main() {
+  test('view-only streams acknowledge frames but cannot send input', () async {
+    final socket = _Socket();
+    final ops = <Object?>[];
+    final link = DesktopConnection(socket, (m) {
+      ops.add(m['op']);
+      return true;
+    });
+    socket.input.add('{"stream":"view","input":2,"viewOnly":true}');
+    socket.input.add([0, 0, 0, 1, 5, 0, 2, 208, 1, 0]);
+    socket.input.add([0, 0, 0, 2, 5, 0, 2, 208, 0, 0]);
+    var decoded = 0;
+    await expectLater(
+      link.run((_) async {
+        expect(link.viewOnly, isTrue);
+        expect(link.send('tap'), isFalse);
+        expect(link.send('text'), isFalse);
+        if (++decoded == 2) unawaited(socket.input.close());
+      }),
+      throwsA(isA<DesktopDisconnected>()),
+    );
+    expect(ops, ['ack', 'ack', 'stop']);
+  });
+
   testWidgets(
     'background releases texture, resume and video loss use fresh links',
     (t) async {

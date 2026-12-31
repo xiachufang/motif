@@ -288,6 +288,9 @@ class _SessionListScreenState extends State<SessionListScreen>
           .sessions
           .ensureTerminal();
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      // Register the workspace before the route builds. The notification
+      // banner above the navigator observes the retained workspace list.
+      app.workspaceForSession(server.id, session.name);
       unawaited(app.servers.setActive(server.id));
       await Navigator.of(context).push<void>(
         MaterialPageRoute<void>(

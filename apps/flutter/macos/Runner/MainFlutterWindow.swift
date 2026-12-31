@@ -1,4 +1,5 @@
 import Cocoa
+import ServiceManagement
 import ApplicationServices
 import CoreServices
 import FlutterMacOS
@@ -19,7 +20,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
   private var stashedTrayHandle: Int?
 
   override func awakeFromNib() {
-    MacosPermissionsController.restoreHomeDirectoryAccess()
+    MacosPermissionsController.restoreDirectoryAccess()
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
@@ -36,6 +37,27 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
       binaryMessenger: flutterViewController.engine.binaryMessenger)
     channel.setMethodCallHandler { [weak self] call, result in
       switch call.method {
+      case "launchedAtLogin":
+        result((NSApp.delegate as? AppDelegate)?.launchedAtLogin ?? false)
+      case "loginItem", "setLoginItem":
+        guard #available(macOS 13.0, *) else { result(nil); return }
+        let item = SMAppService.mainApp
+        do {
+          if call.method == "setLoginItem", let enabled = call.arguments as? Bool {
+            if enabled {
+              try item.register()
+              if item.status == .requiresApproval {
+                SMAppService.openSystemSettingsLoginItems()
+              }
+            } else {
+              try item.unregister()
+            }
+          }
+          result(item.status == .requiresApproval ? "pending" :
+            (item.status == .enabled ? "on" : "off"))
+        } catch {
+          result(FlutterError(code: "login_item", message: error.localizedDescription, details: nil))
+        }
       case "show":
         self?.showWindow()
         result(nil)
@@ -197,7 +219,23 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
 }
 
 enum MacosPermissionKind: String, CaseIterable {
-  case homeDirectory
+  case homeDirectory, downloads, desktop, documents, fullDiskAccess
+
+  var folder: URL? {
+    let manager = FileManager.default
+    let location: FileManager.SearchPathDirectory
+    switch self {
+    case .homeDirectory: return manager.homeDirectoryForCurrentUser.standardizedFileURL
+    case .downloads: location = .downloadsDirectory
+    case .desktop: location = .desktopDirectory
+    case .documents: location = .documentDirectory
+    default: return nil
+    }
+    return manager.urls(for: location, in: .userDomainMask).first?.standardizedFileURL
+  }
+
+  var bookmarkKey: String { "motif.permissions.\(rawValue)Bookmark.v1" }
+
   case screenRecording
   case accessibility
   case automation
@@ -223,8 +261,8 @@ enum MacosPermissionsController {
           details: nil))
         return
       }
-      if permission == .homeDirectory {
-        requestHomeDirectory { state in
+      if permission.folder != nil {
+        requestDirectory(permission) { state in
           result(state.rawValue)
         }
         return
@@ -238,8 +276,8 @@ enum MacosPermissionsController {
           details: nil))
         return
       }
-      if permission == .homeDirectory {
-        requestHomeDirectory { _ in result(nil) }
+      if permission.folder != nil {
+        requestDirectory(permission) { _ in result(nil) }
         return
       }
       if openSystemSettings(for: permission) {
@@ -264,22 +302,18 @@ enum MacosPermissionsController {
   }
 
   static func statuses() -> [String: String] {
-    [
-      MacosPermissionKind.homeDirectory.rawValue:
-        state(for: .homeDirectory).rawValue,
-      MacosPermissionKind.screenRecording.rawValue:
-        state(for: .screenRecording).rawValue,
-      MacosPermissionKind.accessibility.rawValue:
-        state(for: .accessibility).rawValue,
-      MacosPermissionKind.automation.rawValue:
-        state(for: .automation).rawValue,
-    ]
+    Dictionary(uniqueKeysWithValues: MacosPermissionKind.allCases.map {
+      ($0.rawValue, state(for: $0).rawValue)
+    })
   }
 
   static func state(for permission: MacosPermissionKind) -> MacosPermissionState {
     switch permission {
-    case .homeDirectory:
-      return hasHomeDirectoryBookmark() ? .granted : .notGranted
+    case .homeDirectory, .downloads, .desktop, .documents:
+      guard let folder = permission.folder else { return .unavailable }
+      return activeFolders[permission] == folder ? .granted : .notGranted
+    case .fullDiskAccess:
+      return .managedExternally
     case .screenRecording:
       return CGPreflightScreenCaptureAccess() ? .granted : .notGranted
     case .accessibility:
@@ -291,7 +325,7 @@ enum MacosPermissionsController {
 
   static func request(_ permission: MacosPermissionKind) -> MacosPermissionState {
     switch permission {
-    case .homeDirectory:
+    case .homeDirectory, .downloads, .desktop, .documents, .fullDiskAccess:
       // Handled asynchronously by `handle` so the Open panel can stay live.
       return state(for: permission)
     case .automation:
@@ -323,8 +357,10 @@ enum MacosPermissionsController {
   ) -> URL? {
     let anchor: String
     switch permission {
-    case .homeDirectory:
+    case .homeDirectory, .downloads, .desktop, .documents:
       return nil
+    case .fullDiskAccess:
+      anchor = "Privacy_AllFiles"
     case .screenRecording:
       anchor = "Privacy_ScreenCapture"
     case .accessibility:
@@ -345,9 +381,8 @@ enum MacosPermissionsController {
     return URL(string: "x-apple.systempreferences:\(pane)?Privacy")
   }
 
-  static let homeDirectoryBookmarkKey = "motif.permissions.homeDirectoryBookmark.v1"
   private static let automationTargetBundleIdentifier = "com.apple.finder"
-  private static var homeDirectoryAccessURL: URL?
+  private static var activeFolders: [MacosPermissionKind: URL] = [:]
 
   static func automationState(askUserIfNeeded: Bool) -> MacosPermissionState {
     guard #available(macOS 10.14, *) else { return .unavailable }
@@ -368,84 +403,66 @@ enum MacosPermissionsController {
     }
   }
 
-  static func requestHomeDirectory(
+  static func requestDirectory(
+    _ permission: MacosPermissionKind,
     completion: @escaping (MacosPermissionState) -> Void
   ) {
-    let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
+    guard let folder = permission.folder else { completion(.unavailable); return }
+    let name = permission == .homeDirectory ? "Home" : folder.lastPathComponent
     let panel = NSOpenPanel()
-    panel.title = "Allow Home Directory Access"
-    panel.message = "Choose your Home folder so Motif can use projects and shells stored there."
+    panel.title = "Allow access to \(name)"
+    panel.message = "Choose your \(name) folder to let Motif access files there."
     panel.prompt = "Allow Access"
     panel.canChooseFiles = false
     panel.canChooseDirectories = true
     panel.allowsMultipleSelection = false
     panel.canCreateDirectories = false
-    panel.directoryURL = home
+    panel.directoryURL = folder
     panel.begin { response in
-      guard response == .OK, let selected = panel.url?.standardizedFileURL else {
-        completion(.notGranted)
-        return
-      }
-      guard selected == home else {
+      guard response == .OK, let selected = panel.url,
+            selected.standardizedFileURL == folder else {
         completion(.notGranted)
         return
       }
       do {
         let bookmark = try selected.bookmarkData(
-          options: .withSecurityScope,
-          includingResourceValuesForKeys: nil,
-          relativeTo: nil)
-        UserDefaults.standard.set(bookmark, forKey: homeDirectoryBookmarkKey)
-        activateHomeDirectoryAccess(selected)
-        completion(.granted)
+          options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        UserDefaults.standard.set(bookmark, forKey: permission.bookmarkKey)
+        completion(restore(permission) ? .granted : .notGranted)
       } catch {
-        completion(.unavailable)
+        completion(.notGranted)
       }
     }
   }
 
-  static func restoreHomeDirectoryAccess() {
-    guard let bookmark = UserDefaults.standard.data(forKey: homeDirectoryBookmarkKey),
-          let resolved = resolveHomeDirectoryBookmark(bookmark) else {
-      return
+  static func restoreDirectoryAccess() {
+    for permission in MacosPermissionKind.allCases where permission.folder != nil {
+      _ = restore(permission)
     }
-    activateHomeDirectoryAccess(resolved)
   }
 
-  static func hasHomeDirectoryBookmark() -> Bool {
-    guard let bookmark = UserDefaults.standard.data(forKey: homeDirectoryBookmarkKey),
-          let resolved = resolveHomeDirectoryBookmark(bookmark) else {
+  private static func restore(_ permission: MacosPermissionKind) -> Bool {
+    let key = permission.bookmarkKey
+    var stale = false
+    guard let target = permission.folder,
+          let bookmark = UserDefaults.standard.data(forKey: key),
+          let resolved = try? URL(resolvingBookmarkData: bookmark,
+            options: [.withSecurityScope, .withoutUI], relativeTo: nil,
+            bookmarkDataIsStale: &stale),
+          resolved.standardizedFileURL == target else { return false }
+    let scoped = resolved.startAccessingSecurityScopedResource()
+    // A non-sandboxed app can already have access without an extra scope.
+    guard let directory = opendir(resolved.path) else {
+      if scoped { resolved.stopAccessingSecurityScopedResource() }
       return false
     }
-    return resolved.standardizedFileURL ==
-      FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
-  }
-
-  private static func resolveHomeDirectoryBookmark(_ bookmark: Data) -> URL? {
-    var stale = false
-    guard let resolved = try? URL(
-      resolvingBookmarkData: bookmark,
-      options: [.withSecurityScope, .withoutUI],
-      relativeTo: nil,
-      bookmarkDataIsStale: &stale),
-      resolved.standardizedFileURL ==
-        FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL else {
-      return nil
+    closedir(directory)
+    if stale, let refreshed = try? resolved.bookmarkData(
+      options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) {
+      UserDefaults.standard.set(refreshed, forKey: key)
     }
-    if stale,
-       let refreshed = try? resolved.bookmarkData(
-         options: .withSecurityScope,
-         includingResourceValuesForKeys: nil,
-         relativeTo: nil) {
-      UserDefaults.standard.set(refreshed, forKey: homeDirectoryBookmarkKey)
-    }
-    return resolved
-  }
-
-  private static func activateHomeDirectoryAccess(_ url: URL) {
-    guard homeDirectoryAccessURL == nil else { return }
-    _ = url.startAccessingSecurityScopedResource()
-    homeDirectoryAccessURL = url
+    activeFolders[permission] = resolved
+    return true
   }
 }
 

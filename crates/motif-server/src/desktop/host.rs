@@ -17,6 +17,7 @@ use std::ffi::c_void;
 use tokio::sync::mpsc;
 
 unsafe extern "C" {
+    fn motif_desktop_can_control() -> bool;
     fn motif_virtual_supported() -> bool;
     fn motif_desktop_open(
         display: u32,
@@ -492,9 +493,10 @@ async fn serve(
     if !valid() {
         return Ok(());
     }
+    let view_only = !unsafe { motif_desktop_can_control() };
     socket
         .send(Message::Text(
-            serde_json::json!({"stream":stream,"input":2,"chords":true,"caret":true})
+            serde_json::json!({"stream":stream,"input":2,"chords":!view_only,"caret":!view_only,"viewOnly":view_only})
                 .to_string()
                 .into(),
         ))
@@ -528,7 +530,7 @@ async fn serve(
                     && src.width != src.height
                     && landscape != (src.width > src.height);
             }
-            _ if capture.2 => {}
+            _ if view_only || capture.2 => {}
             event => {
                 cursor.input = cursor.input.max(pointer);
                 if !input(capture, event) {

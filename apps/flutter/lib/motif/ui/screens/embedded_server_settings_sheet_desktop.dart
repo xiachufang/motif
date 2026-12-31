@@ -68,6 +68,26 @@ class _EmbeddedServerSettingsDialogState
   late EmbeddedServerConfig _draft;
   bool _tailscaleExpanded = false;
   bool _rzvJwtObscured = true;
+  static const _window = MethodChannel('motif/desktop_window');
+  String? _loginStatus;
+  bool? _login;
+  bool get _loginChanged => _login != null && _login != (_loginStatus != 'off');
+  Future<void> _readLogin() async {
+    try {
+      final state = await _window.invokeMethod<String>('loginItem');
+      if (mounted && state != null) {
+        setState(() {
+          _loginStatus = state;
+          _login = state != 'off';
+        });
+      }
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
+
   bool _saving = false;
   String? _saveError;
   _PushRelayHealth _pushRelayHealth = _PushRelayHealth.idle;
@@ -80,6 +100,7 @@ class _EmbeddedServerSettingsDialogState
     super.initState();
     final c = _svc.config;
     _draft = c;
+    if (defaultTargetPlatform == TargetPlatform.macOS) unawaited(_readLogin());
     _port = TextEditingController(text: '${c.port}');
     _tsHostname = TextEditingController(text: c.tsHostname);
     _tsAuthkey = TextEditingController(text: c.tsAuthkey);
@@ -166,7 +187,7 @@ class _EmbeddedServerSettingsDialogState
       return;
     }
 
-    if (_configsEqual(svc.config, next)) {
+    if (!_loginChanged && _configsEqual(svc.config, next)) {
       Navigator.of(context).pop();
       return;
     }
@@ -206,7 +227,13 @@ class _EmbeddedServerSettingsDialogState
       _saveError = null;
     });
     try {
-      await svc.updateConfig(next);
+      if (_loginChanged) {
+        _loginStatus = await _window.invokeMethod<String>(
+          'setLoginItem',
+          _login,
+        );
+      }
+      if (!_configsEqual(svc.config, next)) await svc.updateConfig(next);
       if (restart) await _restartServer(svc);
       if (!mounted) return;
       Navigator.of(context).pop();
@@ -309,13 +336,23 @@ class _EmbeddedServerSettingsDialogState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         MotifSection(
-          title: 'Startup and access',
+          title: 'Services',
           children: [
+            MotifSectionRow(
+              leading: Icon(Icons.terminal, color: c.accent),
+              title: 'Terminal',
+              trailing: const Text('Enabled'),
+            ),
+            MotifSectionRow(
+              leading: Icon(Icons.code, color: c.accent),
+              title: 'Codex',
+              trailing: const Text('When available'),
+            ),
             if (defaultTargetPlatform == TargetPlatform.macOS)
               MotifSectionRow(
                 leading: Icon(Icons.desktop_mac, color: c.accent),
-                title: 'Allow live desktop control',
-                subtitle: 'Paired clients can view and control this Mac. Requires Screen Recording and Accessibility.',
+                title: 'Remote Desktop',
+                subtitle: 'Paired clients can view this Mac with Screen Recording and control it with Accessibility.',
                 onTap: () => _updateDraft(
                   cfg.copyWith(allowRemoteDesktop: !cfg.allowRemoteDesktop),
                 ),
@@ -323,6 +360,24 @@ class _EmbeddedServerSettingsDialogState
                   value: cfg.allowRemoteDesktop,
                   onChanged: (value) =>
                       _updateDraft(cfg.copyWith(allowRemoteDesktop: value)),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: MotifSpacing.lg),
+        MotifSection(
+          title: 'Startup',
+          children: [
+            if (_login != null)
+              MotifSectionRow(
+                leading: Icon(Icons.login, color: c.accent),
+                title: 'Launch at login',
+                subtitle: _loginStatus == 'pending'
+                    ? 'Approve Motif in System Settings → Login Items'
+                    : 'Run Motif in the menu bar when you sign in',
+                trailing: Switch(
+                  value: _login!,
+                  onChanged: _saving ? null : (v) => setState(() => _login = v),
                 ),
               ),
             MotifSectionRow(
@@ -1543,19 +1598,19 @@ class EmbeddedServerPage extends _$EmbeddedServerPage {
                               showEmbeddedServerSettingsDialog(context),
                             ),
                           ),
+                          if (defaultTargetPlatform ==
+                              TargetPlatform.macOS) ...[
+                            const SizedBox(height: MotifSpacing.lg),
+                            PermissionSummary(
+                              key: const ValueKey('server-permissions'),
+                              active: active,
+                            ),
+                          ],
                           if (running && config.rzvEnabled) ...[
                             const SizedBox(height: MotifSpacing.lg),
                             _RelayPairingSection(
                               config: config,
                               status: status,
-                            ),
-                          ],
-                          if (defaultTargetPlatform ==
-                              TargetPlatform.macOS) ...[
-                            const SizedBox(height: MotifSpacing.lg),
-                            ServerPermissions(
-                              key: const ValueKey('server-permissions'),
-                              active: active,
                             ),
                           ],
                           const SizedBox(height: MotifSpacing.xl),
@@ -1713,6 +1768,33 @@ class _ServerOverview extends StatelessWidget {
     }
     return (icon: Icons.link_outlined, label: address);
   }
+}
+
+Future<void> showPairDeviceDialog(
+  BuildContext context,
+  EmbeddedServerService service,
+) {
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Pair Device'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: _RelayPairingSection(
+            config: service.config,
+            status: service.status,
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Done'),
+        ),
+      ],
+    ),
+  );
 }
 
 class _RelayPairingSection extends StatelessWidget {

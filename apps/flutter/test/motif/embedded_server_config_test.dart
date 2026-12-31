@@ -9,6 +9,29 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('only new Mac installations enable Remote Desktop by default', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    bool enabled({bool mac = true}) => DesktopEmbeddedServerService.loadConfig(
+      prefs,
+      isMacOS: mac,
+    ).allowRemoteDesktop;
+    expect(enabled(), isTrue);
+    expect(enabled(mac: false), isFalse);
+    await prefs.setString(
+      'motif.embedded.v1',
+      '{"allow_remote_desktop":false}',
+    );
+    expect(enabled(), isFalse);
+    await prefs.setString(
+      'motif.embedded.v1',
+      '{"allow_screen_capture":false}',
+    );
+    expect(enabled(), isFalse);
+    await prefs.setString('motif.embedded.v1', '{"allow_remote_desktop":true}');
+    expect(enabled(), isTrue);
+    await prefs.clear();
+  });
 
   test('starts the embedded server on launch by default', () {
     const config = EmbeddedServerConfig();

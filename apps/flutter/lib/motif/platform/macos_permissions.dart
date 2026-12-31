@@ -3,9 +3,17 @@ import 'package:flutter/services.dart';
 
 enum MacosPermission {
   homeDirectory('homeDirectory'),
+  downloads('downloads'),
+  desktop('desktop'),
+  documents('documents'),
+  fullDiskAccess('fullDiskAccess'),
   screenRecording('screenRecording'),
   accessibility('accessibility'),
   automation('automation');
+
+  static final setup = values
+      .where((p) => p != fullDiskAccess)
+      .toList(growable: false);
 
   const MacosPermission(this.wireName);
 

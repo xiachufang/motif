@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Motif uses Downloads for terminal commands and file transfers you request.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Motif uses Desktop for projects and files you open in your sessions.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Motif uses Documents for projects and files you open in your sessions.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleExecutable</key>

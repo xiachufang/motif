@@ -5,9 +5,10 @@ HEVC encoding. The iOS app requires hardware HEVC decoding. You can stream
 an existing display directly or create a temporary virtual display. Only
 virtual **Mirror** mode reconfigures the Mac’s physical displays.
 
-1. Open **Server** on the Mac. Review the first-time prompts and check
-   **Mac permissions**. In **Settings → Startup and access**, enable
-   **Allow live desktop control** and save. For standalone motifd built with the
+1. Open **Server → Mac permissions** on the Mac. New Mac installations enable
+   **Settings → Services → Remote Desktop** by default. Existing settings are
+   preserved. Without Accessibility, connections are view-only. Reconnect after
+   granting access to enable control. For standalone motifd built with the
    `screen-capture` feature, pass `--allow-remote-desktop`.
 2. In macOS Privacy & Security, grant Screen Recording to the hosting app
    and Accessibility for input. Restart the hosting app if macOS requests it.

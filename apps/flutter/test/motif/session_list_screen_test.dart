@@ -17,6 +17,7 @@ import 'package:motif/motif/ui/integration/app_codex_screen.dart';
 import 'package:motif/motif/ui/screens/session_screen.dart';
 import 'package:motif/motif/ui/theme/motif_theme.dart';
 import 'package:motif/motif/ui/widgets/top_toast.dart';
+import 'package:motif/motif/ui/widgets/notification_banner.dart';
 import 'package:motif/motif/state/app/motif_scope.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -144,6 +145,9 @@ Future<AppState> _pumpSessionList(
       appState: app,
       child: MaterialApp(
         theme: motifTheme(Brightness.dark),
+        // Match the production banner above the navigator, including routes
+        // pushed after the session list has finished building.
+        builder: (_, child) => NotificationBannerHost(app: app, child: child!),
         home: const MotifToastHost(child: SessionListScreen()),
       ),
     ),

@@ -8,6 +8,33 @@ import '../../update/desktop_update_download.dart';
 import '../../update/desktop_update_service.dart';
 import '../theme/motif_theme.dart';
 import 'adaptive_modal.dart';
+import 'top_toast.dart';
+
+Future<void> checkDesktopUpdates(
+  BuildContext context,
+  DesktopUpdateService updater,
+) async {
+  final result = await updater.checkNow();
+  if (!context.mounted) return;
+  final update = result.update;
+  if (update != null) {
+    await updater.presentUpdate(
+      update,
+      () => showDesktopUpdateDialog(
+        context,
+        update,
+        onSkipVersion: () => updater.skipVersion(update),
+      ),
+    );
+    return;
+  }
+  showMotifToast(
+    context,
+    result.status == DesktopUpdateCheckStatus.upToDate
+        ? 'Motif is up to date.'
+        : 'Could not check for updates. Try again later.',
+  );
+}
 
 /// Downloads the verified asset for the current platform and opens it with the
 /// desktop shell. The official release page remains available as a fallback.
@@ -79,8 +106,7 @@ class _DesktopUpdateDialogContentState
       if (!mounted) return;
       setState(() {
         _downloading = false;
-        _error =
-            'Could not download and open the update. Try again or use the release page.';
+        _error = 'Could not download and open the update. Try again or use the release page.';
       });
     }
   }

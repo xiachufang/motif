@@ -68,39 +68,7 @@ class _SessionListSettingsSheetState extends State<SessionListSettingsSheet> {
   Future<void> _checkForUpdates(DesktopUpdateService updater) async {
     setState(() => _checkingForUpdate = true);
     try {
-      final result = await updater.checkNow();
-      if (!mounted) return;
-      final update = result.update;
-      if (update != null) {
-        await updater.presentUpdate(
-          update,
-          () => showDesktopUpdateDialog(
-            context,
-            update,
-            onSkipVersion: () => updater.skipVersion(update),
-          ),
-        );
-        return;
-      }
-      switch (result.status) {
-        case DesktopUpdateCheckStatus.upToDate:
-          showMotifToast(context, 'Motif is up to date.');
-          break;
-        case DesktopUpdateCheckStatus.unavailable:
-          showMotifToast(
-            context,
-            'Could not check for updates. Try again later.',
-          );
-          break;
-        case DesktopUpdateCheckStatus.updateAvailable:
-          // An available result always carries an update; keep this defensive
-          // fallback in case a future release source violates that contract.
-          showMotifToast(
-            context,
-            'Could not check for updates. Try again later.',
-          );
-          break;
-      }
+      await checkDesktopUpdates(context, updater);
     } finally {
       if (mounted) setState(() => _checkingForUpdate = false);
     }

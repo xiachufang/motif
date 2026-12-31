@@ -21,6 +21,7 @@ import '../../models/motif_proto.dart';
 import '../../models/settings.dart';
 import '../../net/rzv/pairing_payload.dart';
 import '../../platform/desktop_window.dart';
+import '../../platform/macos_first_launch_permissions.dart';
 import '../../platform/web_launch.dart';
 import '../../platform/services.dart';
 import '../../terminal/terminal_palette.dart';
@@ -118,9 +119,12 @@ class AppState {
   /// control panel. Only meaningful when [embeddedServer] is available; the UI
   /// shell shows the switch in that case.
   AppViewMode get viewMode => shell.viewMode;
+  SharedPreferences? _desktopPreferences;
+  static const _viewKey = 'motif.desktop.view';
   void setViewMode(AppViewMode mode) {
     if (shell.viewMode == mode) return;
     shell.viewMode = mode;
+    unawaited(_desktopPreferences?.setString(_viewKey, mode.name));
   }
 
   /// Set when the user taps an in-app notification that names a session.
@@ -369,7 +373,7 @@ class AppState {
         scrubWebLaunchToken();
       }
     }
-    return AppState(
+    final app = AppState(
       servers: servers,
       terminalSettings: TerminalSettingsStore(prefs),
       commands: QuickCommandStore(prefs),
@@ -382,6 +386,18 @@ class AppState {
       workspaceRetentionPolicy: workspaceRetentionPolicy,
       rzvRouteCache: RzvRouteCache.persistent(prefs),
     );
+    if (app.embeddedServer?.available == true) {
+      app._desktopPreferences = prefs;
+      final saved = prefs.getString(_viewKey);
+      final first =
+          defaultTargetPlatform == TargetPlatform.macOS &&
+          saved == null &&
+          !prefs.containsKey(kMacosInitialPermissionsRequestedKey);
+      if (first || saved == AppViewMode.server.name) {
+        app.setViewMode(AppViewMode.server);
+      }
+    }
+    return app;
   }
 
   bool get hasActiveServer => servers.activeServer != null;
@@ -931,7 +947,11 @@ class AppState {
     RemotePortController remotePorts,
   })
   workspaceCapabilities(String serverId, String session) {
-    final instance = workspaceForSession(serverId, session);
+    // Offstage panes rebuild along with the selected pane. Looking up their
+    // controllers must not activate them or change the retention order.
+    final instance =
+        existingWorkspace(serverId, session) ??
+        workspaceForSession(serverId, session);
     return (
       viewModel: instance.viewModel,
       attachment: instance.attachment,

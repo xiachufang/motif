@@ -8,58 +8,84 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('invites once without requesting any system permission', () async {
+    final preferences = SharedPreferences.getInstance();
+    final permissions = _FakeMacosPermissions({
+      for (final permission in MacosPermission.values)
+        permission: MacosPermissionStatus.notGranted,
+    });
+    final coordinator = MacosFirstLaunchPermissions(
+      permissions: permissions,
+      preferences: preferences,
+      supported: true,
+    );
+
+    var shown = 0;
+    Future<void> show() async {
+      shown++;
+    }
+
+    await Future.wait([
+      coordinator.showIfNeeded(show),
+      coordinator.showIfNeeded(show),
+    ]);
+    await coordinator.showIfNeeded(show);
+    expect(shown, 1);
+
+    expect(permissions.statusCalls, 1);
+    expect(permissions.requested, isEmpty);
+    expect(
+      (await preferences).getBool(kMacosInitialPermissionsRequestedKey),
+      isTrue,
+    );
+  });
+
   test(
-    'requests every missing permission once and in a stable order',
+    'checks each launch after skipping, granting and revoking access',
     () async {
-      final preferences = SharedPreferences.getInstance();
-      final permissions = _FakeMacosPermissions({
-        for (final permission in MacosPermission.values)
-          permission: MacosPermissionStatus.notGranted,
+      SharedPreferences.setMockInitialValues({
+        kMacosInitialPermissionsRequestedKey: true,
       });
-      final coordinator = MacosFirstLaunchPermissions(
-        permissions: permissions,
-        preferences: preferences,
-        supported: true,
-      );
+      final permissions = _FakeMacosPermissions({
+        for (final p in MacosPermission.values)
+          p: MacosPermissionStatus.granted,
+      });
+      var shown = 0;
+      Future<void> launch() =>
+          MacosFirstLaunchPermissions(
+            permissions: permissions,
+            supported: true,
+          ).showIfNeeded(() async {
+            shown++;
+          });
 
-      await coordinator.requestIfNeeded();
-      await coordinator.requestIfNeeded();
-
-      expect(permissions.statusCalls, 1);
-      expect(permissions.requested, const [
-        MacosPermission.screenRecording,
-        MacosPermission.automation,
-        MacosPermission.homeDirectory,
-        MacosPermission.accessibility,
-      ]);
-      expect(
-        (await preferences).getBool(kMacosInitialPermissionsRequestedKey),
-        isTrue,
-      );
+      permissions.statuses[MacosPermission.accessibility] =
+          MacosPermissionStatus.notGranted;
+      await launch();
+      await launch();
+      expect(shown, 2);
+      permissions.statuses[MacosPermission.accessibility] =
+          MacosPermissionStatus.granted;
+      await launch();
+      expect(shown, 2);
+      permissions.statuses[MacosPermission.screenRecording] =
+          MacosPermissionStatus.notGranted;
+      await launch();
+      expect(shown, 3);
+      expect(permissions.statusCalls, 4);
+      expect(permissions.requested, isEmpty);
     },
   );
 
-  test('does not request permissions again after a relaunch', () async {
-    SharedPreferences.setMockInitialValues({
-      kMacosInitialPermissionsRequestedKey: true,
-    });
-    final permissions = _FakeMacosPermissions(const {});
-
-    await MacosFirstLaunchPermissions(
-      permissions: permissions,
-      preferences: SharedPreferences.getInstance(),
-      supported: true,
-    ).requestIfNeeded();
-
-    expect(permissions.statusCalls, 0);
-    expect(permissions.requested, isEmpty);
-  });
-
-  test('skips permissions that are already granted', () async {
+  test('full disk access alone never triggers the setup dialog', () async {
     final permissions = _FakeMacosPermissions({
       MacosPermission.screenRecording: MacosPermissionStatus.granted,
-      MacosPermission.automation: MacosPermissionStatus.notGranted,
-      MacosPermission.homeDirectory: MacosPermissionStatus.notGranted,
+      MacosPermission.automation: MacosPermissionStatus.granted,
+      MacosPermission.downloads: MacosPermissionStatus.granted,
+      MacosPermission.documents: MacosPermissionStatus.granted,
+      MacosPermission.desktop: MacosPermissionStatus.granted,
+      MacosPermission.fullDiskAccess: MacosPermissionStatus.managedExternally,
+      MacosPermission.homeDirectory: MacosPermissionStatus.granted,
       MacosPermission.accessibility: MacosPermissionStatus.granted,
     });
 
@@ -67,12 +93,9 @@ void main() {
       permissions: permissions,
       preferences: SharedPreferences.getInstance(),
       supported: true,
-    ).requestIfNeeded();
+    ).showIfNeeded(() async => fail('Unexpected prompt'));
 
-    expect(permissions.requested, const [
-      MacosPermission.automation,
-      MacosPermission.homeDirectory,
-    ]);
+    expect(permissions.requested, isEmpty);
   });
 
   test('is a no-op outside macOS', () async {
@@ -83,7 +106,7 @@ void main() {
       permissions: permissions,
       preferences: preferences,
       supported: false,
-    ).requestIfNeeded();
+    ).showIfNeeded(() async => fail('Unexpected prompt'));
 
     expect(permissions.statusCalls, 0);
     expect(permissions.requested, isEmpty);

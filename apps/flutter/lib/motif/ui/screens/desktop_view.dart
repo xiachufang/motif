@@ -337,6 +337,41 @@ class _DesktopViewState extends State<DesktopView> {
       );
     }
     final enhanced = _link?.enhancedInput == true;
+    if (_link?.viewOnly == true) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: SafeArea(
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  const BackButton(color: Colors.white),
+                  const Expanded(
+                    child: Text(
+                      'View only · Enable Accessibility for Motif on the Mac, then reconnect.',
+                      style: TextStyle(color: Colors.white),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _playback.reconnect,
+                    child: const Text('Reconnect'),
+                  ),
+                ],
+              ),
+              Expanded(
+                child: DesktopSurface(
+                  aspect: ratio,
+                  trackpad: false,
+                  enhanced: true,
+                  send: (_, _) {},
+                  child: Texture(textureId: _texture!),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     if (defaultTargetPlatform == TargetPlatform.macOS) {
       return Scaffold(
         appBar: AppBar(title: Text(widget.target.name)),

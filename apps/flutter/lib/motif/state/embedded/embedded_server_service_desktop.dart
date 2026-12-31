@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../platform/secret_store.dart';
+import '../../platform/macos_first_launch_permissions.dart';
 import '../../platform/motif_embed_ffi.dart';
 import '../runtime/runtime_effect.dart';
 import 'embedded_server_runtime_controller.dart';
@@ -49,7 +50,10 @@ class DesktopEmbeddedServerService extends EmbeddedServerService {
     LibMotifEmbed? lib,
     this._freeRelayCredentials,
   ) : _lib = lib,
-      super(available: lib != null, config: _loadConfig(_prefs)) {
+      super(
+        available: lib != null,
+        config: loadConfig(_prefs, isMacOS: Platform.isMacOS),
+      ) {
     _runtime = EmbeddedServerRuntimeController(
       available: lib != null,
       startNative: _startNative,
@@ -63,13 +67,22 @@ class DesktopEmbeddedServerService extends EmbeddedServerService {
   @override
   EmbeddedServerRuntimeState get runtimeState => _runtime.state;
 
-  static EmbeddedServerConfig _loadConfig(SharedPreferences prefs) {
+  static EmbeddedServerConfig loadConfig(
+    SharedPreferences prefs, {
+    required bool isMacOS,
+  }) {
     final raw = prefs.getString(_kConfigKey);
     if (raw != null) {
       final map = jsonDecodeMap(raw);
       if (map != null) return embeddedServerConfigFromJson(map);
     }
-    return const EmbeddedServerConfig();
+    return EmbeddedServerConfig(
+      allowRemoteDesktop:
+          raw == null &&
+          isMacOS &&
+          !prefs.containsKey(kMacosInitialPermissionsRequestedKey) &&
+          !prefs.containsKey('motif.macos.initialPermissionsRequested.v1'),
+    );
   }
 
   /// Build the service, loading the native library and initializing logging on

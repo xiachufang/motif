@@ -222,12 +222,12 @@ Web 和移动端不能运行 embedded server；它们只能作为 client。Flutt
 
 1. 打开 Motif 桌面 App。
 2. 切到顶部的 **Server** 页，或从系统托盘打开 **Open Server**。
-3. Mac 首次打开 **Server** 时，会依次请求尚未授予的屏幕录制、Finder 自动化、
-   主目录和辅助功能权限。可以按需跳过，之后在 **Server → Mac permissions** 查看和补授。
-4. 如果服务已停止，点 **Start Server**。**Settings → Startup and access** 中的
-   **Start server on launch** 默认开启。单独修改这项设置不会重启正在运行的服务。
-5. 远程桌面需要屏幕录制和辅助功能权限。还需在 **Settings → Startup and access**
-   中显式打开 **Allow live desktop control** 并保存。若提示重启，请先保存当前会话的工作。
+3. 在 Mac 上每次手动启动时，若还有权限未授予，会显示一次引导。按需开启屏幕录制、辅助功能、Finder 自动化、主目录、下载、桌面和文稿访问权限，
+   也可以稍后从 **Server → Mac permissions** 或菜单栏 **Permissions…** 打开。完全磁盘访问是可选项，仅在系统设置中管理，不计入启动提醒。
+4. **Settings → Startup** 中的 **Start server on launch** 默认开启。macOS 13 及以上
+   还可开启 **Launch at login**，登录时在菜单栏后台运行。
+5. Mac 新安装默认开启 **Settings → Services → Remote Desktop**，升级保留已保存的设置。
+   屏幕录制用于查看画面。没有辅助功能权限时只能查看，授权后重新连接即可控制。
 
 关闭桌面窗口不会自动停止 server；桌面 App 会留在托盘。选择 Quit Motif 时会尽量
 先停止 embedded server。

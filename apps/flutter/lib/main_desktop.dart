@@ -4,8 +4,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
 
 import 'motif/bootstrap.dart';
+import 'motif/platform/macos_first_launch_permissions.dart';
+import 'motif/ui/screens/server_permissions.dart';
 import 'motif/platform/desktop_window.dart';
 import 'motif/platform/desktop_window_desktop.dart';
 import 'motif/platform/secret_store.dart';
@@ -40,8 +43,53 @@ Future<void> main() async {
     afterFirstFrame: (appState) async {
       if (desktop_tray.TrayService.isSupported &&
           (appState.embeddedServer?.available ?? false)) {
-        unawaited(desktop_tray.TrayService(appState).start());
-        await DesktopWindow.showAtLaunch();
+        final tray = desktop_tray.TrayService(
+          appState,
+          checkUpdates: () async {
+            final context = motifNavigatorKey.currentContext;
+            if (context != null) await checkDesktopUpdates(context, updates);
+          },
+          openPermissions: () async {
+            final context = motifNavigatorKey.currentContext;
+            if (context != null) await showMacPermissions(context);
+          },
+          openPairing: () async {
+            final context = motifNavigatorKey.currentContext;
+            if (context != null) {
+              await desktop_server.showPairDeviceDialog(
+                context,
+                appState.embeddedServer!,
+              );
+            }
+          },
+          openSettings: () async {
+            final context = motifNavigatorKey.currentContext;
+            if (context != null) {
+              await desktop_server.showEmbeddedServerSettingsDialog(context);
+            }
+          },
+        );
+        await tray.start();
+        final background =
+            Platform.isMacOS &&
+            tray.available &&
+            await const MethodChannel('motif/desktop_window')
+                    .invokeMethod<bool>('launchedAtLogin') ==
+                true;
+        if (background) {
+          await DesktopWindow.hide();
+        } else {
+          await DesktopWindow.showAtLaunch();
+        }
+        if (Platform.isMacOS && !background) {
+          try {
+            await MacosFirstLaunchPermissions().showIfNeeded(
+              tray.openPermissions,
+            );
+          } catch (e) {
+            debugPrint('Mac permissions: $e');
+          }
+        }
       }
       updates.start(
         onUpdateAvailable: (update) async {

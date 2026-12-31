@@ -6,6 +6,15 @@ private typealias MotifEmbedStopFunction = @convention(c) () -> Int32
 
 @main
 class AppDelegate: FlutterAppDelegate {
+  private(set) var launchedAtLogin = false
+
+  override func applicationDidFinishLaunching(_ notification: Notification) {
+    let event = NSAppleEventManager.shared().currentAppleEvent
+    launchedAtLogin = event?.paramDescriptor(forKeyword: AEKeyword(keyAELaunchedAsLogInItem)) != nil
+      || event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == keyAELaunchedAsLogInItem
+    super.applicationDidFinishLaunching(notification)
+  }
+
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
     // Closing the window keeps the app, tray, and embedded server alive.
     return false

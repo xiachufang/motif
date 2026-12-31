@@ -1,71 +1,42 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../log/log.dart';
 import 'macos_permissions.dart';
 
 const String kMacosInitialPermissionsRequestedKey =
     'motif.server.macos.initialPermissionsRequested.v1';
 
-/// One consent pass when the user first opens Server, independent of Client startup.
+/// Created once per foreground launch. Only the user can request access.
 final class MacosFirstLaunchPermissions {
   MacosFirstLaunchPermissions({
-    MacosPermissions? permissions,
-    Future<SharedPreferences>? preferences,
+    this.permissions = const MethodChannelMacosPermissions(),
+    this.preferences,
     bool? supported,
-  }) : _permissions = permissions ?? const MethodChannelMacosPermissions(),
-       _providedPreferences = preferences,
-       _supported =
+  }) : supported =
            supported ??
            (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS);
 
-  final MacosPermissions _permissions;
-  final Future<SharedPreferences>? _providedPreferences;
-  final bool _supported;
-  Future<SharedPreferences>? _loadedPreferences;
+  final MacosPermissions permissions;
+  final Future<SharedPreferences>? preferences;
+  final bool supported;
   Future<void>? _running;
 
-  Future<void> requestIfNeeded({bool Function()? isActive}) {
-    if (!_supported) return Future<void>.value();
-    return _running ??= _requestIfNeeded(isActive)
-        .whenComplete(() => _running = null);
-  }
+  Future<void> showIfNeeded(Future<void> Function() show) =>
+      _running ??= _check(show);
 
-  Future<void> _requestIfNeeded(bool Function()? isActive) async {
-    final preferences = await (_loadedPreferences ??=
-        _providedPreferences ?? SharedPreferences.getInstance());
-    if (preferences.getBool(kMacosInitialPermissionsRequestedKey) == true) {
-      return;
+  Future<void> _check(Future<void> Function() show) async {
+    if (!supported) return;
+    final prefs = await (preferences ?? SharedPreferences.getInstance());
+    final statuses = await permissions.getStatuses();
+    // This marker only distinguishes existing installations for startup
+    // defaults. Always use current macOS grants to decide whether to show.
+    if (!prefs.containsKey(kMacosInitialPermissionsRequestedKey)) {
+      await prefs.setBool(kMacosInitialPermissionsRequestedKey, true);
     }
-
-    if (isActive?.call() == false) return;
-    final statuses = await _permissions.getStatuses();
-    if (isActive?.call() == false) return;
-    // A relaunch from System Settings must not repeat the consent sequence.
-    await preferences.setBool(kMacosInitialPermissionsRequestedKey, true);
-
-    // The first three APIs wait for user interaction. Accessibility is last
-    // because its native prompt is asynchronous and would otherwise overlap
-    // the next consent surface.
-    const requestOrder = [
-      MacosPermission.screenRecording,
-      MacosPermission.automation,
-      MacosPermission.homeDirectory,
-      MacosPermission.accessibility,
-    ];
-    for (final permission in requestOrder) {
-      if (isActive?.call() == false) break;
-      if (statuses[permission] != MacosPermissionStatus.notGranted) continue;
-      try {
-        await _permissions.request(permission);
-      } catch (error, stackTrace) {
-        Log.w(
-          'Initial macOS permission request failed: ${permission.wireName}',
-          name: 'motif.permissions',
-          error: error,
-          stackTrace: stackTrace,
-        );
-      }
+    if (MacosPermission.setup.any(
+      (p) => statuses[p] != MacosPermissionStatus.granted,
+    )) {
+      await show();
     }
   }
 }

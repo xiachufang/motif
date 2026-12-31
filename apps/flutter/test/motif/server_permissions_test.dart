@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:motif/motif/platform/macos_permissions.dart';
@@ -37,33 +38,69 @@ void main() {
   );
   tearDown(() => debugDefaultTargetPlatformOverride = null);
 
-  testWidgets(
-    'hidden Server stays silent and first open requests only missing access',
-    (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-      SharedPreferences.setMockInitialValues({
-        'motif.macos.initialPermissionsRequested.v1': true,
-      });
-      final permissions = _FakeMacosPermissions({
-        MacosPermission.screenRecording: MacosPermissionStatus.granted,
-        MacosPermission.accessibility: MacosPermissionStatus.notGranted,
-        MacosPermission.homeDirectory: MacosPermissionStatus.notGranted,
-        MacosPermission.automation: MacosPermissionStatus.managedExternally,
-      })..grantOnRequest = false;
-      await _pumpSettings(tester, macosPermissions: permissions, active: false);
-      expect(permissions.statusCalls, 0);
-      await _pumpSettings(tester, macosPermissions: permissions);
-      expect(permissions.requested, [
-        MacosPermission.homeDirectory,
-        MacosPermission.accessibility,
-      ]);
-      expect(permissions.opened, isEmpty);
-      await _pumpSettings(tester, macosPermissions: permissions, active: false);
-      await _pumpSettings(tester, macosPermissions: permissions);
-      expect(permissions.requested, hasLength(2));
-      debugDefaultTargetPlatformOverride = null;
-    },
-  );
+  testWidgets('setup dialog is single, skippable and refreshes the summary', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    const channel = MethodChannel('motif/macos_permissions');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var granted = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'getStatuses');
+      return {
+        for (final p in MacosPermission.values)
+          p.wireName: granted ? 'granted' : 'notGranted',
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final key = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: key,
+        theme: motifTheme(Brightness.light),
+        home: const Scaffold(body: PermissionSummary(active: true)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Complete Setup'), findsOneWidget);
+    final first = showMacPermissions(key.currentContext!);
+    expect(showMacPermissions(key.currentContext!), same(first));
+    await tester.pumpAndSettle();
+    expect(find.text('Set up your Mac'), findsOneWidget);
+    await tester.tap(find.text('Set Up Later'));
+    await tester.pumpAndSettle();
+    await first;
+    await tester.tap(find.text('Complete Setup'));
+    await tester.pumpAndSettle();
+    granted = true;
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.text('All permissions allowed'), findsOneWidget);
+    debugDefaultTargetPlatformOverride = null;
+  });
+  testWidgets('opening Server never triggers a system permission request', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    SharedPreferences.setMockInitialValues({
+      'motif.macos.initialPermissionsRequested.v1': true,
+    });
+    final permissions = _FakeMacosPermissions({
+      MacosPermission.screenRecording: MacosPermissionStatus.granted,
+      MacosPermission.accessibility: MacosPermissionStatus.notGranted,
+      MacosPermission.homeDirectory: MacosPermissionStatus.notGranted,
+      MacosPermission.automation: MacosPermissionStatus.managedExternally,
+    })..grantOnRequest = false;
+    await _pumpSettings(tester, macosPermissions: permissions, active: false);
+    expect(permissions.statusCalls, 0);
+    await _pumpSettings(tester, macosPermissions: permissions);
+    expect(permissions.requested, isEmpty);
+    expect(permissions.opened, isEmpty);
+    await _pumpSettings(tester, macosPermissions: permissions, active: false);
+    await _pumpSettings(tester, macosPermissions: permissions);
+    expect(permissions.requested, isEmpty);
+    debugDefaultTargetPlatformOverride = null;
+  });
   testWidgets('shows and operates macOS permissions', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     final permissions = _FakeMacosPermissions({
@@ -107,6 +144,43 @@ void main() {
     expect(permissions.opened, isEmpty);
     debugDefaultTargetPlatformOverride = null;
   });
+
+  testWidgets(
+    'folders request individual grants and Full Disk Access only opens settings',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final permissions = _FakeMacosPermissions({
+        for (final p in MacosPermission.values)
+          p: MacosPermissionStatus.granted,
+        MacosPermission.downloads: MacosPermissionStatus.notGranted,
+        MacosPermission.documents: MacosPermissionStatus.notGranted,
+        MacosPermission.desktop: MacosPermissionStatus.notGranted,
+        MacosPermission.fullDiskAccess: MacosPermissionStatus.managedExternally,
+      });
+      await _pumpSettings(tester, macosPermissions: permissions);
+      expect(find.text('4 of 7 allowed'), findsOneWidget);
+      for (final p in [
+        MacosPermission.downloads,
+        MacosPermission.desktop,
+        MacosPermission.documents,
+        MacosPermission.fullDiskAccess,
+      ]) {
+        final button = find.byKey(ValueKey('macos-permission-${p.wireName}'));
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+      expect(permissions.requested, [
+        MacosPermission.downloads,
+        MacosPermission.desktop,
+        MacosPermission.documents,
+      ]);
+      expect(permissions.opened, [MacosPermission.fullDiskAccess]);
+      expect(find.text('7 of 7 allowed'), findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
 
   testWidgets('Allow opens the matching settings pane when still denied', (
     tester,
@@ -191,7 +265,7 @@ void main() {
 
     expect(find.textContaining('Could not load macOS permissions'), findsOne);
 
-    expect(find.text('Retry'), findsNWidgets(4));
+    expect(find.text('Retry'), findsNWidgets(7));
     await tester.pump(const Duration(seconds: 3));
     debugDefaultTargetPlatformOverride = null;
   });

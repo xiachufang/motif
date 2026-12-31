@@ -78,6 +78,8 @@ final class DesktopConnection {
     send('cursor');
   }
 
+  bool _viewOnly = false;
+  bool get viewOnly => _viewOnly;
   bool _chords = false;
   bool get supportsChords => _chords;
   int _decoded = 0;
@@ -86,6 +88,10 @@ final class DesktopConnection {
 
   bool send(String op, [Map<String, Object?> params = const {}]) {
     if (_closed || _stream == null) return false;
+    if (_viewOnly &&
+        !const {'stop', 'ack', 'cursor', 'orientation'}.contains(op)) {
+      return false;
+    }
     try {
       return _control({
         'stream': _stream,
@@ -116,6 +122,7 @@ final class DesktopConnection {
             throw const FormatException('Wrong desktop stream');
           }
           _stream = hello['stream'] as String;
+          _viewOnly = hello['viewOnly'] == true;
           _enhanced = hello['input'] == 2;
           _supportsCaret = hello['caret'] == true;
           _chords = hello['chords'] == true;

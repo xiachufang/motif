@@ -4,6 +4,9 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import "desktop_vision.h"
 
+bool motif_desktop_can_control(void) { return AXIsProcessTrusted(); }
+bool motif_desktop_can_record(void) { return CGPreflightScreenCaptureAccess(); }
+
 // The embedded Mac app already drives AppKit. Only standalone motifd needs
 // this pump for WindowServer to invalidate display-mode caches after rotation.
 void motif_desktop_pump(void) {

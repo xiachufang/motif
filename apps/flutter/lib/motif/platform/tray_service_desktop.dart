@@ -39,7 +39,18 @@ class TrayService {
   // selection on macOS; this collapses rapid repeats to one action.
   DateTime? _lastActionAt;
 
-  TrayService(this._app);
+  final Future<void> Function() openPermissions,
+      openSettings,
+      openPairing,
+      checkUpdates;
+  bool get available => _tray != null;
+  TrayService(
+    this._app, {
+    required this.openPermissions,
+    required this.openSettings,
+    required this.openPairing,
+    required this.checkUpdates,
+  });
 
   static bool get isSupported =>
       !kIsWeb && (Platform.isMacOS || Platform.isLinux || Platform.isWindows);
@@ -58,7 +69,7 @@ class TrayService {
         ..tooltip = 'Motif'
         ..contextMenuTrigger = na.ContextMenuTrigger.rightClicked;
       tray.on<na.TrayIconClickedEvent>((_) {
-        unawaited(_showView(AppViewMode.client));
+        unawaited(_showView(_app.viewMode));
       });
       _tray = tray;
       // Create the context menu once and bind it now. Everything after this
@@ -173,6 +184,36 @@ class TrayService {
     // the window on that view.
     add(_item('Open Client', () => _showView(AppViewMode.client)));
     add(_item('Open Server', () => _showView(AppViewMode.server)));
+    menu.addSeparator();
+    if (running && svc.config.rzvEnabled) {
+      add(
+        _item('Pair Device…', () async {
+          await _showView(AppViewMode.server);
+          await openPairing();
+        }),
+      );
+    }
+    if (Platform.isMacOS) {
+      add(
+        _item('Permissions…', () async {
+          await _showView(AppViewMode.server);
+          await openPermissions();
+        }),
+      );
+    }
+    add(
+      _item('Server Settings…', () async {
+        await _showView(AppViewMode.server);
+        await openSettings();
+      }),
+    );
+    menu.addSeparator();
+    add(
+      _item('Check for Updates…', () async {
+        await DesktopWindow.show();
+        await checkUpdates();
+      }),
+    );
     menu.addSeparator();
     add(_item('Quit Motif', _quit));
   }

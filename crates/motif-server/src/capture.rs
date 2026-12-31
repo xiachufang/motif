@@ -56,6 +56,14 @@ impl CaptureBackend for SystemCaptureBackend {
     #[cfg(all(target_os = "macos", feature = "screen-capture"))]
     fn targets(&self) -> Result<TargetsResult, RpcError> {
         use motif_proto::capture::CaptureDisplay;
+        unsafe extern "C" {
+            fn motif_desktop_can_record() -> bool;
+        }
+        if !unsafe { motif_desktop_can_record() } {
+            return Ok(TargetsResult::unavailable(
+                "Enable Screen Recording for Motif on the Mac in Server → Mac permissions, then retry.",
+            ));
+        }
         let found = xcap::Monitor::all()
             .map_err(|e| RpcError::internal(format!("display enumeration: {e}")))?;
         let mut displays = Vec::new();
