@@ -30,8 +30,24 @@ if [[ "${CI:-}" == true || -f "$SCRIPT_DIR/.ghostty-ci" ]]; then
       --fetch|--fetch=*|--system) exec "$ZIG_BIN" build "$@" ;;
     esac
   done
-  "$ZIG_BIN" build "$@" --fetch --verbose
-  exec "$ZIG_BIN" build "$@" --verbose -j1
+  # A cold build can abort inside Zig itself. Retry only process crashes,
+  # forcing fresh configuration while retaining downloaded packages.
+  ci_zig_build() {
+    local status
+    "$ZIG_BIN" build -j1 "$@" && return 0
+    status=$?
+    case "$status" in
+      134|139) ;;
+      *) return "$status" ;;
+    esac
+    echo "[ghostty] Zig crashed ($status), retrying with fresh configuration" >&2
+    "$ZIG_BIN" build -j1 --cache-poison=poisoned "$@"
+  }
+  echo "[ghostty] Resolving dependencies"
+  ci_zig_build "$@" --fetch
+  echo "[ghostty] Compiling"
+  ci_zig_build "$@"
+  exit 0
 fi
 
 # Ghostty resolves Apple SDK paths with xcrun during Zig configuration. Zig
