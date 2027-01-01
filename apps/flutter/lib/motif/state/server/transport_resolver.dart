@@ -251,24 +251,33 @@ class TransportResolver {
 
   /// Record the LAN-direct candidates a rendezvous server advertised over
   /// `/ping`. The in-memory view updates synchronously and the non-sensitive
-  /// hint is persisted best-effort for the next process launch. IPv6 candidates
-  /// are currently dropped because the direct route does not yet carry a scope
-  /// id for link-local addresses.
+  /// hint is persisted best-effort for the next process launch.
   bool learnRzvDirect(MotifServer server, PingInfo? ping) {
     if (server.kind != ServerKind.rendezvous) return false;
     final port = ping?.rzvDirectPort;
-    final v4 = (ping?.rzvDirectAddrs ?? const <String>[])
-        .where((a) => !a.contains(':'))
+    final addrs = (ping?.rzvDirectAddrs ?? const <String>[])
+        .where(_usableDirectAddress)
         .toList(growable: false);
-    if (port == null || port <= 0 || v4.isEmpty) {
+    if (port == null || port <= 0 || addrs.isEmpty) {
       // The server explicitly omitted a usable route; discard stale state so a
       // future advertisement is treated as new again.
       _rzvRouteCache.remove(server.id);
       return false;
     }
     final firstTime = _rzvRouteCache.lookup(server) == null;
-    _rzvRouteCache.rememberCandidates(server, port: port, addrs: v4);
+    _rzvRouteCache.rememberCandidates(server, port: port, addrs: addrs);
     return firstTime;
+  }
+
+  static bool _usableDirectAddress(String host) {
+    if (!host.contains(':')) return host.isNotEmpty;
+    // fe80::/10 needs a client-side interface scope that /ping cannot supply.
+    try {
+      final bytes = Uri.parseIPv6Address(host);
+      return !(bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80);
+    } on FormatException {
+      return false;
+    }
   }
 
   /// Forget any learned LAN-direct candidates for [serverId], so the next
@@ -560,7 +569,7 @@ class TransportResolver {
       final cached = !kIsWeb && certPin != null
           ? _rzvRouteCache.lookup(server)
           : null;
-      final _ProbedRoute route;
+      _ProbedRoute route;
       if (cached != null) {
         // Happy-Eyeballs policy: direct gets a small head start, then the relay
         // is dialed in parallel. A stale LAN hint can therefore delay a remote
@@ -574,44 +583,43 @@ class TransportResolver {
           hint: cached,
         );
       } else {
-        final relayRoute = await _probeRelayRoute(
+        route = await _probeRelayRoute(
           server,
           relay: relay,
           token: token,
           certPin: certPin,
           bearer: bearer,
         );
-        learnRzvDirect(server, relayRoute.ping);
-
-        // On the first-ever connection the relay response is the only source
-        // of LAN candidates. Keep that already healthy relay alive while giving
-        // direct a short promotion window. A miss never tears down/rebuilds the
-        // relay and never blocks startup for the old three-second timeout.
-        final learned = certPin == null ? null : _rzvRouteCache.lookup(server);
-        final promoted = learned == null || kIsWeb
-            ? null
-            : await _firstReachableDirect(
-                server,
-                learned.orderedAddrs,
-                learned.port,
-                certPin: certPin,
-                bearer: bearer,
-                timeout: _initialPromotionBudget,
-                reason: 'rzv-initial-direct',
-              );
-        if (promoted == null) {
-          route = relayRoute;
-        } else {
-          relayRoute.dispose();
-          await stopForwarder(server.id);
-          _rzvRouteCache.rememberSuccess(server, promoted.target.host);
-          route = promoted;
-        }
       }
 
       if (route.label == 'rzv-relay') {
         learnRzvDirect(server, route.ping);
-      } else {
+        // The first relay ping can reveal a new route even on reconnect, e.g.
+        // an IPv6 address missing from an older IPv4-only cache. Keep the relay
+        // alive while probing only candidates we haven't just tried.
+        final learned = certPin == null ? null : _rzvRouteCache.lookup(server);
+        if (learned != null && !kIsWeb) {
+          final tried = cached != null && cached.port == learned.port
+              ? cached.addrs.toSet()
+              : const <String>{};
+          final promoted = await _firstReachableDirect(
+            server,
+            learned.orderedAddrs.where((addr) => !tried.contains(addr)).toList(),
+            learned.port,
+            certPin: certPin,
+            bearer: bearer,
+            timeout: _initialPromotionBudget,
+            reason: 'rzv-initial-direct',
+          );
+          if (promoted != null) {
+            route.dispose();
+            await stopForwarder(server.id);
+            route = promoted;
+          }
+        }
+      }
+
+      if (route.label != 'rzv-relay') {
         // A direct `/ping` is allowed to omit its own LAN advertisement. Keep
         // the relay-learned candidate set and only move the successful address
         // to the front for the next launch.

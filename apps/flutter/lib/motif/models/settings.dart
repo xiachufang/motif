@@ -104,7 +104,9 @@ class MotifServer {
     this.wslDistribution = '',
   });
 
-  String get endpoint => '$host:$port';
+  String get endpoint => host.contains(':') && !host.startsWith('[')
+      ? '[$host]:$port'
+      : '$host:$port';
   String get origin => '$scheme://$endpoint';
   String get sshEndpoint => '$sshHost:$sshPort';
   String get wslLabel => wslDistribution.trim().isEmpty

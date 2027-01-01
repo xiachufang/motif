@@ -72,6 +72,10 @@ Auth and encryption are automatic on a network listener (psk-derived bearer +
 self-signed TLS, client pins the cert). There is no token file or
 `--insecure-no-auth`; the `motif://pair` link is the single credential.
 
+Set `MOTIFD_LISTEN=[::]:7777` to listen on both IPv4 and IPv6. For relay
+pairing, clients can switch to a reachable IPv6 address advertised by the
+server when the container network routes IPv6 to that port.
+
 Set `MOTIFD_LISTEN=off` or `MOTIFD_LISTEN=none` to omit the TCP listener, for
 example when running Tailscale-only or rendezvous-only.
 

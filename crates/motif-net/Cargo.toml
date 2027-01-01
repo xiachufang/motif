@@ -18,6 +18,7 @@ tailscale-bundled  = ["tailscale", "motif-tailscale/bundled"]
 
 [dependencies]
 tokio              = { workspace = true }
+socket2            = "0.6"
 axum               = { workspace = true }
 pin-project-lite   = { workspace = true }
 url                = { workspace = true }

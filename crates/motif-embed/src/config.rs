@@ -7,7 +7,7 @@
 //! load/save and `AppPaths` — the Flutter app owns persistence; here the
 //! config only ever arrives as JSON from the host.
 
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use motif_server::{ServerConfig, TailscaleListenConfig};
@@ -18,7 +18,7 @@ const DEFAULT_PUSH_RELAY_ADDRESS: &str = "motif-push-relay.slothease.com";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ListenMode {
-    /// 0.0.0.0 — reachable on the LAN; requires a token.
+    /// Listen on all IPv4 and IPv6 interfaces; requires a token.
     #[default]
     Lan,
     /// No TCP listener; Tailscale-only.
@@ -128,7 +128,7 @@ impl MenuConfig {
         }
 
         let listen = match self.listen_mode {
-            ListenMode::Lan => Some(SocketAddr::from((Ipv4Addr::UNSPECIFIED, self.port))),
+            ListenMode::Lan => Some(SocketAddr::from((Ipv6Addr::UNSPECIFIED, self.port))),
             ListenMode::Off => None,
         };
 
@@ -323,7 +323,10 @@ mod tests {
         c.listen_mode = ListenMode::Lan;
         let built = c.to_server_config(&tsnet()).expect("lan should map");
         let sc = &built.server;
-        assert!(!sc.listen.unwrap().ip().is_loopback());
+        assert_eq!(
+            sc.listen,
+            Some(SocketAddr::from((Ipv6Addr::UNSPECIFIED, c.port)))
+        );
         assert!(
             sc.auto_install_codex,
             "embedded server should install a missing Codex CLI"

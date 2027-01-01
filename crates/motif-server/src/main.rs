@@ -13,7 +13,8 @@ use clap::Parser;
     about = "motif remote dev agent — server"
 )]
 struct Args {
-    /// TCP listen address. Omit to run tailscale-/rzv-only. A non-loopback
+    /// TCP listen address. Use [::]:7777 for both IPv4 and IPv6, or
+    /// 0.0.0.0:7777 for IPv4 only. Omit to run tailscale-/rzv-only. A non-loopback
     /// address is automatically encrypted (self-signed TLS, client pins the
     /// cert) and authenticated (psk-derived bearer) — motifd prints a
     /// `motif://pair` link/QR carrying its NIC addresses, psk, and pin.
@@ -130,6 +131,17 @@ struct Args {
     /// always preferred.
     #[arg(long, env = "MOTIFD_NO_AUTO_INSTALL_CODEX", default_value_t = false)]
     no_auto_install_codex: bool,
+}
+
+fn direct_candidates(addr: SocketAddr) -> Vec<String> {
+    if !addr.ip().is_unspecified() {
+        return vec![addr.ip().to_string()];
+    }
+    let mut addrs = motif_server::rzv::local_nic_addrs();
+    if addr.is_ipv4() {
+        addrs.retain(|host| !host.contains(':'));
+    }
+    addrs
 }
 
 fn main() -> anyhow::Result<()> {
@@ -290,11 +302,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
     // Pure-direct deployments carry their NIC candidates in the QR instead.
     let rzv_direct = if rzv_on && is_network_listen {
         let addr = listen.expect("is_network_listen ⇒ listen present");
-        let addrs = if addr.ip().is_unspecified() {
-            motif_server::rzv::local_nic_addrs()
-        } else {
-            vec![addr.ip().to_string()]
-        };
+        let addrs = direct_candidates(addr);
         (!addrs.is_empty()).then(|| {
             std::sync::Arc::new(motif_server::RzvDirectInfo {
                 port: addr.port(),
@@ -314,12 +322,10 @@ async fn run(args: Args) -> anyhow::Result<()> {
             Some(url) => motif_server::rzv::pair_uri(url, psk, pin.as_ref(), Some(&name)),
             None => {
                 let addr = listen.expect("pairing without relay ⇒ network listen");
-                // Explicit --advertise-host (public/NAT) wins; else all NICs for
-                // an unspecified bind, or the specific bind IP.
+                // Explicit --advertise-host (public/NAT) wins.
                 let hosts = match &args.advertise_host {
                     Some(h) => h.split(',').map(|s| s.trim().to_string()).collect(),
-                    None if addr.ip().is_unspecified() => motif_server::rzv::local_nic_addrs(),
-                    None => vec![addr.ip().to_string()],
+                    None => direct_candidates(addr),
                 };
                 motif_server::rzv::pair_uri_direct(
                     &hosts,

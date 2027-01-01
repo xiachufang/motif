@@ -115,13 +115,37 @@ struct TsBackend {
     _pump: tokio::task::JoinHandle<()>,
 }
 
+async fn bind_tcp(addr: SocketAddr) -> io::Result<TcpListener> {
+    if addr.ip() != std::net::Ipv6Addr::UNSPECIFIED {
+        return TcpListener::bind(addr).await;
+    }
+
+    // The embedded LAN server also needs IPv4 loopback on this port. Explicitly
+    // enable mapped IPv4 connections on platforms that default to IPv6-only.
+    let dual_stack = tokio::net::TcpSocket::new_v6().and_then(|socket| {
+        socket2::SockRef::from(&socket).set_only_v6(false)?;
+        #[cfg(unix)]
+        socket.set_reuseaddr(true)?;
+        socket.bind(addr)?;
+        socket.listen(1024)
+    });
+    match dual_stack {
+        Ok(listener) => Ok(listener),
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => Err(e),
+        Err(e) => {
+            tracing::warn!(error = %e, "dual-stack listener unavailable, falling back to IPv4");
+            TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, addr.port())).await
+        }
+    }
+}
+
 impl Listener {
     pub async fn bind(cfg: &ListenConfig) -> io::Result<Self> {
         cfg.validate().map_err(io::Error::other)?;
 
         let tcp = match cfg.tcp {
             Some(addr) => Some(
-                TcpListener::bind(addr)
+                bind_tcp(addr)
                     .await
                     .map_err(|e| io::Error::new(e.kind(), format!("bind {addr}: {e}")))?,
             ),
@@ -797,6 +821,17 @@ mod tests {
     fn empty_config_rejected() {
         let cfg = ListenConfig::default();
         assert!(cfg.validate().is_err());
+    }
+
+    #[tokio::test]
+    async fn wildcard_accepts_ipv4_and_ipv6_on_the_same_port() {
+        let listener = bind_tcp("[::]:0".parse().unwrap()).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        for host in ["127.0.0.1", "::1"] {
+            let client = TcpStream::connect((host, port)).await.unwrap();
+            let (_, peer) = listener.accept().await.unwrap();
+            assert_eq!(peer.ip().to_canonical(), client.local_addr().unwrap().ip());
+        }
     }
 
     #[tokio::test]

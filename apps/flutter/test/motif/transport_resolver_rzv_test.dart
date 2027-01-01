@@ -270,10 +270,57 @@ void main() {
       expect(resolver.learnRzvDirect(s, ping(const [], null)), isFalse);
       expect(resolver.learnRzvDirect(s, ping(['192.168.1.9'], 7777)), isTrue);
 
-      // IPv6-only candidates are ignored (LAN-direct is IPv4).
       resolver.forgetRzvDirect(s.id);
-      expect(resolver.learnRzvDirect(s, ping(['fd00::1'], 7777)), isFalse);
+      expect(
+        resolver.learnRzvDirect(
+          s,
+          ping(['fe80::1', 'FEBF::2', 'fe80::3%en0', 'bad:host'], 7777),
+        ),
+        isFalse,
+      );
+      expect(resolver.learnRzvDirect(s, ping(['fd00::1'], 7777)), isTrue);
     });
+
+    for (final cachedIPv4 in [false, true]) {
+      final scenario = cachedIPv4 ? 'with stale IPv4' : 'on first connection';
+      test('IPv6 wins $scenario and reconnects without relay', () async {
+        final direct = await _fakeMotifd(address: InternetAddress.loopbackIPv6);
+        motifds.add(direct);
+        final relayed = await _fakeMotifd(
+          rzvDirectPort: direct.port,
+          rzvDirectAddrs: const ['127.0.0.1', '::1'],
+        );
+        motifds.add(relayed);
+        relay = await _FakeRelay.start(targetPort: relayed.port);
+        final s = rzvServer(relay.port);
+
+        if (cachedIPv4) {
+          resolver.learnRzvDirect(
+            s,
+            PingInfo(
+              service: 'motif-server',
+              version: 't',
+              rzvDirectPort: direct.port,
+              rzvDirectAddrs: const ['127.0.0.1'],
+            ),
+          );
+        }
+
+        final first = await resolver.resolve(s) as TransportReady;
+        expect(first.target.host, '::1');
+        expect(first.target.origin, 'https://[::1]:${direct.port}');
+        expect(first.target.token, expectedBearer);
+        expect(first.certPin, isNotNull);
+        expect(relay.hellos, hasLength(1));
+        first.dispose();
+
+        final next = await resolver.resolve(s) as TransportReady;
+        expect(next.target.host, '::1');
+        expect(relay.hellos, hasLength(1));
+        next.dispose();
+        await resolver.stopForwarder(s.id);
+      });
+    }
 
     test(
       'first relay ping promotes a reachable direct route without redialing relay',
@@ -481,6 +528,7 @@ void main() {
 /// Minimal motifd stand-in over TLS (the shared self-signed cert below):
 /// answers `GET /ping` with the given `service` tag.
 Future<HttpServer> _fakeMotifd({
+  InternetAddress? address,
   String service = 'motif-server',
   Duration delay = Duration.zero,
   bool secure = true,
@@ -493,9 +541,13 @@ Future<HttpServer> _fakeMotifd({
     final ctx = SecurityContext()
       ..useCertificateChainBytes(utf8.encode(_certPem))
       ..usePrivateKeyBytes(utf8.encode(_keyPem));
-    srv = await HttpServer.bindSecure(InternetAddress.loopbackIPv4, 0, ctx);
+    srv = await HttpServer.bindSecure(
+      address ?? InternetAddress.loopbackIPv4,
+      0,
+      ctx,
+    );
   } else {
-    srv = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    srv = await HttpServer.bind(address ?? InternetAddress.loopbackIPv4, 0);
   }
   srv.listen((req) async {
     if (req.uri.path == '/ping') {
