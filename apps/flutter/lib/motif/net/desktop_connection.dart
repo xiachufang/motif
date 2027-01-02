@@ -69,6 +69,9 @@ final class DesktopConnection {
   bool _enhanced = false;
   bool get enhancedInput => _enhanced;
   bool _supportsCaret = false;
+  bool _keyboardFocus = false;
+  bool get supportsKeyboardFocus =>
+      _supportsCaret && _keyboardFocus && !_viewOnly;
   bool _watchCaret = false;
   void watchCaret(bool enabled) {
     if (!_supportsCaret || _watchCaret == enabled || _closed) return;
@@ -125,6 +128,7 @@ final class DesktopConnection {
           _viewOnly = hello['viewOnly'] == true;
           _enhanced = hello['input'] == 2;
           _supportsCaret = hello['caret'] == true;
+          _keyboardFocus = hello['keyboardFocus'] == true;
           _chords = hello['chords'] == true;
           onReady?.call();
           continue;

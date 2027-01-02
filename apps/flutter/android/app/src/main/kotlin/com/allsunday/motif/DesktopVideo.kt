@@ -1,5 +1,6 @@
 package io.allsunday.motif
 
+import android.view.InputDevice
 import android.os.Handler
 import android.os.Looper
 import android.view.Surface
@@ -25,6 +26,11 @@ internal class DesktopVideo(engine: FlutterEngine) {
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "hardwareKeyboard" -> result.success(InputDevice.getDeviceIds().any { id ->
+                val device = InputDevice.getDevice(id)
+                device != null && !device.isVirtual &&
+                    device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC
+            })
             "supported" -> worker.execute {
                 val supported = runCatching { desktopDecoders.isNotEmpty() }.getOrDefault(false)
                 main.post { result.success(supported) }

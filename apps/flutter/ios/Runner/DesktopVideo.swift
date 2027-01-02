@@ -1,6 +1,7 @@
 import Foundation
 #if os(iOS)
 import Flutter
+import GameController
 #elseif canImport(FlutterMacOS)
 import FlutterMacOS
 #endif
@@ -29,6 +30,12 @@ final class DesktopVideo: NSObject {
         #endif
         var active: [Int64: DesktopVideo] = [:]
         channel.setMethodCallHandler { call, result in
+            #if os(iOS)
+            if call.method == "hardwareKeyboard" {
+                result(GCKeyboard.coalesced != nil)
+                return
+            }
+            #endif
             if call.method == "open" {
                 let texture = DesktopVideo()
                 let id = textures.register(texture)

@@ -12,12 +12,14 @@ final class DesktopCursor extends ChangeNotifier {
   int _shape = 0;
   Offset? position;
   ({double top, double bottom})? caret;
+  bool? editable;
   bool visible = false;
   Uint8List? png;
   Size size = Size.zero;
   Offset hotspot = Offset.zero;
 
   int nextInput() {
+    editable = null;
     caret = null;
     return ++_sent;
   }
@@ -56,6 +58,10 @@ final class DesktopCursor extends ChangeNotifier {
     }
     if (input != _sent) return;
     _confirmed = input;
+    editable = switch (state['editable']) {
+      bool value => value,
+      _ => null,
+    };
     caret = null;
     if (state['caret'] case [num top, num bottom]
         when top >= 0 && bottom <= 1 && bottom > top) {

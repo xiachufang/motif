@@ -388,6 +388,7 @@ struct Pointer {
     input: u32,
     shape: u32,
     visible: bool,
+    keyboard: i8,
 }
 
 #[derive(Default)]
@@ -440,6 +441,9 @@ impl CursorFeedback {
         }
         let mut state = serde_json::json!({"stream":stream,"input":p.input,"visible":p.visible,
             "x":p.x,"y":p.y});
+        if self.caret && p.keyboard != 0 {
+            state["editable"] = (p.keyboard > 0).into();
+        }
         if self.caret && p.caret_bottom > p.caret_top {
             state["caret"] = serde_json::json!([p.caret_top, p.caret_bottom]);
         }
@@ -496,7 +500,7 @@ async fn serve(
     let view_only = !unsafe { motif_desktop_can_control() };
     socket
         .send(Message::Text(
-            serde_json::json!({"stream":stream,"input":2,"chords":!view_only,"caret":!view_only,"viewOnly":view_only})
+            serde_json::json!({"stream":stream,"input":2,"chords":!view_only,"caret":!view_only,"keyboardFocus":!view_only,"viewOnly":view_only})
                 .to_string()
                 .into(),
         ))
@@ -773,6 +777,12 @@ mod tests {
         cursor.publish(&out, "test", p, 0);
         assert_eq!(decode(rx.try_recv().unwrap())["visible"], false);
         cursor.caret = true;
+        for (keyboard, editable) in [(1, true), (-1, false)] {
+            p.keyboard = keyboard;
+            cursor.publish(&out, "test", p, 0);
+            assert_eq!(decode(rx.try_recv().unwrap())["editable"], editable);
+        }
+        p.keyboard = 0;
         p.caret_top = 0.7;
         p.caret_bottom = 0.75;
         cursor.publish(&out, "test", p, 0);

@@ -16,10 +16,10 @@ class DesktopKeyboard extends StatefulWidget {
   final VoidCallback? onClose;
   final Widget? desktopChild;
   @override
-  State<DesktopKeyboard> createState() => _DesktopKeyboardState();
+  State<DesktopKeyboard> createState() => DesktopKeyboardState();
 }
 
-class _DesktopKeyboardState extends State<DesktopKeyboard> {
+class DesktopKeyboardState extends State<DesktopKeyboard> {
   // The sentinel lets iOS report Backspace even after a committed edit.
   static const _placeholder = '\u200b';
   static const _empty = TextEditingValue(
@@ -150,9 +150,15 @@ class _DesktopKeyboardState extends State<DesktopKeyboard> {
     if (chunk.isNotEmpty) widget.send('text', {'text': chunk});
   }
 
+  // Android Back can dismiss the IME while the accessory still has focus.
+  // A later tap should restore it without changing the selected keyboard tab.
+  void restoreSystemKeyboard() {
+    if (!_computer) _input.currentState?.requestKeyboard();
+  }
+
   void _mode(bool computer) {
     if (computer == _computer) {
-      if (!computer) _input.currentState?.requestKeyboard();
+      restoreSystemKeyboard();
       return;
     }
     // Do not force the IME to commit pending pinyin when hiding the field.

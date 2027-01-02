@@ -11,6 +11,7 @@ import 'package:motif/motif/net/desktop_connection.dart';
 import 'package:motif/motif/ui/screens/desktop_view.dart';
 import 'package:motif/motif/ui/screens/desktop_surface.dart';
 import 'package:motif/motif/ui/theme/motif_theme.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 class _Socket extends Fake implements WebSocketChannel {
@@ -27,6 +28,115 @@ class _Sink extends Fake implements WebSocketSink {
 }
 
 void main() {
+  testWidgets(
+    'keyboard follows only the latest local tap and confirmed editable focus',
+    (t) async {
+      SharedPreferences.setMockInitialValues({});
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      const channel = MethodChannel('motif/desktop');
+      final messenger = t.binding.defaultBinaryMessenger;
+      var external = false;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'open') return 1;
+        if (call.method == 'hardwareKeyboard') return external;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final socket = _Socket();
+      final events = <Map<String, Object?>>[];
+      final link = DesktopConnection(socket, (m) {
+        events.add(m);
+        return true;
+      });
+      await t.pumpWidget(
+        MaterialApp(
+          home: DesktopView(
+            target: const CaptureTarget(
+              id: 'display:4',
+              name: 'Test',
+              width: 1280,
+              height: 720,
+            ),
+            open: (_) async => link,
+          ),
+        ),
+      );
+      socket.input.add(
+        '{"stream":"s","input":2,"caret":true,"keyboardFocus":true}',
+      );
+      socket.input.add([0, 0, 0, 1, 5, 0, 2, 208, 1, 0]);
+      await t.pumpAndSettle();
+      final close = find.byTooltip('关闭键盘');
+      Future<int> tap() async {
+        await t.tap(find.byType(DesktopSurface));
+        await t.pump();
+        return events.lastWhere((e) => e['op'] == 'tap')['pointer'] as int;
+      }
+
+      Future<void> focus(int input, bool? editable) async {
+        link.receiveCursor(
+          '{"stream":"s","input":$input,"visible":false,"x":0,"y":0,"editable":$editable}',
+        );
+        await t.pumpAndSettle();
+      }
+
+      await focus(0, true);
+      expect(close, findsNothing);
+      final first = await tap();
+      final second = await tap();
+      await focus(first, true);
+      expect(close, findsNothing);
+      await focus(second, true);
+      expect(close, findsOneWidget);
+      await t.tap(close);
+      await t.pumpAndSettle();
+      await focus(second, true);
+      expect(close, findsNothing);
+      await focus(await tap(), true);
+      expect(close, findsOneWidget);
+      final next = await tap();
+      await focus(next, false);
+      await focus(next, true);
+      await t.pump(const Duration(milliseconds: 300));
+      expect(close, findsOneWidget);
+      await focus(await tap(), null);
+      await t.pump(const Duration(seconds: 2));
+      expect(close, findsOneWidget);
+      await focus(await tap(), false);
+      await t.pump(const Duration(milliseconds: 300));
+      await t.pumpAndSettle();
+      expect(close, findsNothing);
+      external = true;
+      await focus(await tap(), true);
+      expect(close, findsNothing);
+      external = false;
+      final late = await tap();
+      await t.pump(const Duration(seconds: 2));
+      await focus(late, true);
+      expect(close, findsNothing);
+      expect(
+        events.lastWhere((event) => event['op'] == 'cursor')['caret'],
+        false,
+      );
+      await t.tap(find.byTooltip('Desktop controls'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Desktop gestures'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Auto-show keyboard'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Done'));
+      await t.pumpAndSettle();
+      await focus(await tap(), true);
+      expect(close, findsNothing);
+      expect(
+        (await SharedPreferences.getInstance()).getBool('desktop.autoKeyboard'),
+        false,
+      );
+      await t.pumpWidget(const SizedBox.shrink());
+      unawaited(socket.input.close());
+    },
+  );
+
   test('view-only streams acknowledge frames but cannot send input', () async {
     final socket = _Socket();
     final ops = <Object?>[];

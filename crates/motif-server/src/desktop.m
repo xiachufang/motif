@@ -52,7 +52,42 @@ static bool axGeometry(AXUIElementRef element, CFStringRef key, CFTypeRef parame
     return ok;
 }
 
-static CGRect focusedCaret(void) {
+// Zero means inconclusive. Never infer editability from a selection alone:
+// read-only web content also exposes selected text and caret geometry.
+static int8_t keyboardFocus(AXUIElementRef field, CGPoint tap) {
+    CFTypeRef role = NULL;
+    if (AXUIElementCopyAttributeValue(field, kAXRoleAttribute, &role) != kAXErrorSuccess || !role)
+        return 0;
+    bool text = CFEqual(role, kAXTextFieldRole) || CFEqual(role, kAXTextAreaRole)
+        || CFEqual(role, kAXComboBoxRole);
+    bool control = CFEqual(role, kAXButtonRole) || CFEqual(role, kAXCheckBoxRole)
+        || CFEqual(role, kAXRadioButtonRole) || CFEqual(role, CFSTR("AXLink"))
+        || CFEqual(role, kAXPopUpButtonRole) || CFEqual(role, kAXStaticTextRole)
+        || CFEqual(role, kAXWindowRole);
+    CFRelease(role);
+    if (control) return -1;
+    CFTypeRef editable = NULL;
+    AXUIElementCopyAttributeValue(field, CFSTR("AXEditable"), &editable);
+    if (editable) {
+        bool yes = CFEqual(editable, kCFBooleanTrue);
+        bool no = CFEqual(editable, kCFBooleanFalse);
+        CFRelease(editable);
+        if (no) return -1;
+        if (!yes) return 0;
+    } else {
+        Boolean writable = false;
+        if (!text || AXUIElementIsAttributeSettable(field, kAXValueAttribute, &writable)
+            != kAXErrorSuccess || !writable) return 0;
+    }
+    CGPoint origin;
+    CGSize size;
+    if (!axGeometry(field, kAXPositionAttribute, NULL, kAXValueCGPointType, &origin)
+        || !axGeometry(field, kAXSizeAttribute, NULL, kAXValueCGSizeType, &size)
+        || size.width <= 0 || size.height <= 0) return 0;
+    return CGRectContainsPoint((CGRect){origin, size}, tap) ? 1 : -1;
+}
+
+static CGRect focusedCaret(CGPoint tap, int8_t *keyboard) {
     if (!AXIsProcessTrusted()) return CGRectNull;
     // A standalone server may get kAXErrorCannotComplete for system-wide
     // focus. Query the foreground app directly and bound its response time.
@@ -67,6 +102,7 @@ static CGRect focusedCaret(void) {
     if (focus && CFGetTypeID(focus) == AXUIElementGetTypeID()) {
         AXUIElementRef field = (AXUIElementRef)focus;
         AXUIElementSetMessagingTimeout(field, 0.08);
+        if (keyboard) *keyboard = keyboardFocus(field, tap);
         CFRange range;
         if (axGeometry(field, kAXSelectedTextRangeAttribute, NULL, kAXValueCFRangeType, &range)
             && range.location >= 0 && range.length == 0) {
@@ -99,6 +135,7 @@ typedef struct {
     double x, y, width, height, hotX, hotY, caretTop, caretBottom;
     uint32_t input, shape;
     bool visible;
+    int8_t keyboard;
 } MotifPointer;
 
 typedef NS_ENUM(uint32_t, MotifEncoder) {
@@ -124,6 +161,7 @@ API_AVAILABLE(macos(12.3))
     uint32_t _caretInput, _caretEpoch;
     double _caretTop, _caretBottom;
     CFTimeInterval _nextCaret;
+    int8_t _keyboard;
     NSData *_cursorPNG, *_cursorPixels;
 
     uint64_t _source;
@@ -139,6 +177,7 @@ API_AVAILABLE(macos(12.3))
 @property BOOL dragging;
 @property CGPoint lastPoint;
 @property CFTimeInterval lastTap;
+@property CFTimeInterval keyboardTap;
 - (void)releaseDrag;
 @property NSData *packet;
 @property int failure;
@@ -485,7 +524,10 @@ API_AVAILABLE(macos(12.3))
         _caretEnabled = enabled;
         _caretInput = input;
         _caretEpoch++;
-        _caretTop = _caretBottom = _nextCaret = 0;
+        _caretTop = _caretBottom = 0;
+        _keyboard = 0;
+        // Give the target time to process the posted mouse-up before querying AX.
+        _nextCaret = NSProcessInfo.processInfo.systemUptime + 0.045;
     }
     if (!enabled || _caretBusy || _stopped) return;
     CFTimeInterval now = NSProcessInfo.processInfo.systemUptime;
@@ -493,14 +535,19 @@ API_AVAILABLE(macos(12.3))
     _nextCaret = now + 0.10;
     _caretBusy = YES;
     uint32_t epoch = _caretEpoch;
+    CGPoint tap = self.lastPoint;
+    BOOL probe = now - self.keyboardTap < 0.75;
     CGDirectDisplayID display = self.displayID;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
             double top = 0, bottom = 0;
-            normalizeCaret(focusedCaret(), CGDisplayBounds(display), &top, &bottom);
+            int8_t keyboard = 0;
+            CGRect rect = focusedCaret(tap, probe ? &keyboard : NULL);
+            normalizeCaret(rect, CGDisplayBounds(display), &top, &bottom);
             @synchronized(self) {
                 self->_caretBusy = NO;
                 if (epoch == self->_caretEpoch && !self->_stopped) {
+                    self->_keyboard = keyboard;
                     self->_caretTop = top;
                     self->_caretBottom = bottom;
                 }
@@ -522,6 +569,7 @@ API_AVAILABLE(macos(12.3))
         if (!_sampled) return -1;
         *out = _pointer;
         if (out->input == input) {
+            out->keyboard = _keyboard;
             out->caretTop = _caretTop;
             out->caretBottom = _caretBottom;
         }
@@ -673,6 +721,7 @@ bool motif_desktop_input(void *context, int action, double x, double y, int delt
         CFTimeInterval now = NSProcessInfo.processInfo.systemUptime;
         BOOL twice = action == 1 && now - host.lastTap < 0.4 &&
                      hypot(p.x - host.lastPoint.x, p.y - host.lastPoint.y) < 8;
+        host.keyboardTap = action == 1 ? now : 0;
         host.lastTap = (action == 1 && !twice) ? now : 0;
         host.lastPoint = p;
         switch (action) {

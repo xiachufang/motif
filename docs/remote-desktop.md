@@ -146,6 +146,14 @@ queries Accessibility on a background thread at about 10 Hz. The optional
 extent relative to the selected display. A small focused text field can
 stand in for a missing line. No text is requested or sent.
 
+With `"keyboardFocus":true` in the hello, mobile clients can also subscribe
+briefly after a tap. The optional `editable` cursor flag applies to that
+pointer sequence. A positive result requires a writable focused element
+containing the tap. A confirmed negative can dismiss the keyboard after
+a short delay. An absent flag leaves it unchanged. A manual dismissal
+cancels the probe until the next tap. Disable **Auto-show keyboard** in
+**Desktop gestures** to use only the manual button.
+
 The phone keeps the original canvas size and pans vertically to keep the
 line clear of the keyboard, using the last tap if geometry is unavailable.
 Two-finger panning suspends following until another tap. Closing the
